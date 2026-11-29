@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import relate from "@relate/relate";
 
@@ -12,9 +12,11 @@ export const DEFAULT_STORE = resolve(repoRoot, "data", "brain.rl");
 
 /**
  * Open the Relate store. Set ENGRAM_DB to use another path or ":memory:".
+ * A relative path is resolved from the repository root, not from the current directory.
  * Relate allows one writable open per store, so only the server opens it.
  */
-export function openStore(path: string = process.env.ENGRAM_DB ?? DEFAULT_STORE) {
+export function openStore(requested: string = process.env.ENGRAM_DB ?? DEFAULT_STORE) {
+  const path = requested === ":memory:" || isAbsolute(requested) ? requested : resolve(repoRoot, requested);
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = Database.open(path);
   return { db, conn: db.connect(), path };

@@ -47,7 +47,7 @@ test("log_exposure creates a concept the brain does not have, and refuses one wi
   assert.equal(refused.ok, false);
   const created = logExposure(
     ctx,
-    { concept: "Write-ahead log", region: "Database", summary: "Changes are logged before they are applied.", requires: ["db-transaction"] },
+    { concept: "Write-ahead log", domain: "Backend", topic: "Database", summary: "Changes are logged before they are applied.", requires: ["db-transaction"] },
     T0,
   );
   assert.equal(created.ok && created.created, true);
@@ -131,17 +131,17 @@ test("next_question prefers the fading concept whose recall refreshes fading pre
 
 test("next_question moves from review to first test to introducing a ready concept", () => {
   const ctx = freshBrain();
-  const start = nextQuestion(ctx, { region: "Network" }, day(0));
+  const start = nextQuestion(ctx, { area: "Network" }, day(0));
   assert.ok(start.mode === "introduce", "an empty brain starts with a concept that has no prerequisites");
   if (start.mode !== "introduce") return;
   assert.equal(start.prerequisites.length, 0);
 
   logExposure(ctx, { concept: start.concept.id }, day(0));
-  const afterExposure = nextQuestion(ctx, { region: "Network" }, day(0));
+  const afterExposure = nextQuestion(ctx, { area: "Network" }, day(0));
   assert.ok(afterExposure.mode === "first_test" && afterExposure.concept.id === start.concept.id);
 
   recordAnswer(ctx, { concept: start.concept.id, rating: 3 }, day(0));
-  const later = nextQuestion(ctx, { region: "Network" }, day(0));
+  const later = nextQuestion(ctx, { area: "Network" }, day(0));
   assert.ok(later.mode === "introduce" && later.concept.id !== start.concept.id);
 });
 
@@ -171,14 +171,14 @@ test("a prerequisite recalled only with difficulty does not open the next concep
   const ctx = freshBrain();
   // net-http requires net-tcp.
   recordAnswer(ctx, { concept: "net-tcp", rating: 2 }, day(0));
-  const fragile = nextQuestion(ctx, { region: "Network" }, day(0));
+  const fragile = nextQuestion(ctx, { area: "Network" }, day(0));
   assert.ok(fragile.mode !== "none" && fragile.concept.id !== "net-http", "HTTP stays closed while TCP is fragile");
 
   recordAnswer(ctx, { concept: "net-tcp", rating: 3 }, day(1));
   const row = one(ctx, "MATCH (c:Concept {id:'net-tcp'}) RETURN c.stability AS s");
   assert.ok(Number(row.s) >= 2);
   logExposure(ctx, { concept: "net-http" }, day(1));
-  const solid = nextQuestion(ctx, { region: "Network" }, day(1));
+  const solid = nextQuestion(ctx, { area: "Network" }, day(1));
   assert.ok(solid.mode === "first_test" && solid.concept.id === "net-http", "HTTP opens once TCP is solid");
 });
 

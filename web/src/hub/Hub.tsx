@@ -2,20 +2,20 @@ import { OrbitControls, Stars } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
 import { Suspense, useRef } from "react";
 import { Brain } from "../Brain";
-import { REGIONS } from "../brainData";
 import { GalleryBrains, Sky } from "./GalleryScene";
 import { type HubEntry, follow, useHubBrain, useHubBrains, useHubIndex } from "./hubData";
 
-const NO_FOCUS = { concept: null, region: null };
+const NO_FOCUS = { concept: null, area: null };
 
-function Regions({ entry }: { entry: HubEntry }) {
+function Domains({ entry }: { entry: HubEntry }) {
   return (
     <ul className="fields">
-      {entry.regions.map((region) => (
+      {entry.domains.map((region) => (
         <li key={region.name} title={`${region.name}: ${region.learned} of ${region.concepts} learned`}>
-          <i style={{ background: REGIONS[region.name]?.color ?? "#7d8bb0" }} />
+          <i style={{ background: region.color }} />
+          <em>{region.name}</em>
           <span className="bar">
-            <b style={{ width: `${(region.learned / Math.max(1, region.concepts)) * 100}%`, background: REGIONS[region.name]?.color ?? "#7d8bb0" }} />
+            <b style={{ width: `${(region.learned / Math.max(1, region.concepts)) * 100}%`, background: region.color }} />
           </span>
         </li>
       ))}
@@ -80,7 +80,7 @@ export function HubGallery() {
               <div className="meta">
                 <strong>{entry.name}</strong>
                 <span>{entry.tagline}</span>
-                <Regions entry={entry} />
+                <Domains entry={entry} />
                 <small>
                   {entry.learned} learned · {entry.fused} fused · recall {Math.round(entry.recall * 100)}%
                 </small>
@@ -125,9 +125,9 @@ export function HubBrainPage({ id }: { id: string }) {
               {entry.learned} of {entry.concepts} concepts learned · {entry.connections} connections · {entry.fused} fused
             </p>
             <ul>
-              {entry.regions.map((region) => (
+              {entry.domains.map((region) => (
                 <li key={region.name}>
-                  <i style={{ background: REGIONS[region.name]?.color ?? "#7d8bb0" }} />
+                  <i style={{ background: region.color }} />
                   {region.name}{" "}
                   <small>
                     {region.learned} of {region.concepts}

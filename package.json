@@ -15,7 +15,7 @@
     "seed": "tsx src/seed/load.ts",
     "replay": "tsx scripts/replay.ts",
     "hub:samples": "tsx scripts/hub-samples.ts",
-    "test": "tsx --test src/memory/engine.test.ts",
+    "test": "tsx --test src/memory/engine.test.ts src/memory/knowledge.test.ts",
     "web": "vite --config web/vite.config.ts",
     "build:web": "vite build --config web/vite.config.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web",

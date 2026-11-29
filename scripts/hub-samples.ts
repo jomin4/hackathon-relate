@@ -14,7 +14,7 @@ import { openStore } from "../src/graph/db.js";
 import { ensureSchema } from "../src/graph/schema.js";
 import { logExposure, newContext, nextQuestion, recordAnswer } from "../src/memory/engine.js";
 import type { Grade } from "../src/memory/fsrs.js";
-import { loadCurriculum } from "../src/seed/curriculum.js";
+import { addCurriculum } from "../src/seed/curriculum.js";
 
 const DAY = 86_400_000;
 const TODAY = new Date("2026-11-30T09:00:00Z");
@@ -31,7 +31,9 @@ type Learner = {
   stepsPerSession: number;
   newPerSession: number;
   newInTotal: number;
-  /** Fields they study, in rotation. Empty means whatever the graph picks. */
+  /** The study paths in their brain. */
+  packs: string[];
+  /** Domains or topics they study, in rotation. Empty means whatever the graph picks. */
   regions: string[];
   /** Added to the chance of recalling: a careful learner is above zero. */
   skill: number;
@@ -40,21 +42,21 @@ type Learner = {
 };
 
 const LEARNERS: Learner[] = [
-  { id: "nova", name: "Nova", tagline: "Twelve weeks across the whole backend", seed: 11, days: 84, dayOff: 0.2, stepsPerSession: 8, newPerSession: 2, newInTotal: 53, regions: [], skill: 0.05, idleDays: 0 },
-  { id: "quark", name: "Quark", tagline: "Databases first, everything else later", seed: 23, days: 42, dayOff: 0.3, stepsPerSession: 7, newPerSession: 2, newInTotal: 22, regions: ["Database"], skill: 0, idleDays: 1 },
-  { id: "lumen", name: "Lumen", tagline: "Networking for an on-call rotation", seed: 37, days: 35, dayOff: 0.25, stepsPerSession: 7, newPerSession: 2, newInTotal: 20, regions: ["Network", "Architecture"], skill: 0.05, idleDays: 0 },
-  { id: "ember", name: "Ember", tagline: "Started two weeks ago", seed: 41, days: 14, dayOff: 0.35, stepsPerSession: 5, newPerSession: 2, newInTotal: 14, regions: [], skill: -0.05, idleDays: 0 },
-  { id: "atlas", name: "Atlas", tagline: "Concurrency, the hard way", seed: 59, days: 49, dayOff: 0.3, stepsPerSession: 7, newPerSession: 2, newInTotal: 24, regions: ["Concurrency", "Database"], skill: -0.05, idleDays: 2 },
-  { id: "sable", name: "Sable", tagline: "Has not reviewed in a month", seed: 67, days: 40, dayOff: 0.3, stepsPerSession: 7, newPerSession: 2, newInTotal: 30, regions: [], skill: 0, idleDays: 30 },
-  { id: "juno", name: "Juno", tagline: "System design interview prep", seed: 73, days: 28, dayOff: 0.15, stepsPerSession: 9, newPerSession: 3, newInTotal: 34, regions: ["Architecture", "Network", "Database"], skill: 0.1, idleDays: 0 },
-  { id: "pixel", name: "Pixel", tagline: "Ten minutes a day, every day", seed: 89, days: 70, dayOff: 0.05, stepsPerSession: 4, newPerSession: 1, newInTotal: 40, regions: [], skill: 0.05, idleDays: 0 },
-  { id: "orbit", name: "Orbit", tagline: "First session", seed: 97, days: 2, dayOff: 0, stepsPerSession: 6, newPerSession: 3, newInTotal: 6, regions: ["Network"], skill: 0, idleDays: 0 },
+  { id: "nova", name: "Nova", tagline: "Twelve weeks across backend, AI and frontend", seed: 11, days: 84, dayOff: 0.2, stepsPerSession: 9, newPerSession: 2, newInTotal: 84, packs: ["backend", "ai", "frontend"], regions: ["Backend", "AI", "Frontend"], skill: 0.05, idleDays: 0 },
+  { id: "quark", name: "Quark", tagline: "Databases first, everything else later", seed: 23, days: 42, dayOff: 0.3, stepsPerSession: 7, newPerSession: 2, newInTotal: 22, packs: ["backend"], regions: ["Database"], skill: 0, idleDays: 1 },
+  { id: "lumen", name: "Lumen", tagline: "Building a RAG bot at work", seed: 37, days: 35, dayOff: 0.25, stepsPerSession: 7, newPerSession: 2, newInTotal: 18, packs: ["ai"], regions: [], skill: 0.05, idleDays: 0 },
+  { id: "ember", name: "Ember", tagline: "Started React two weeks ago", seed: 41, days: 14, dayOff: 0.35, stepsPerSession: 5, newPerSession: 2, newInTotal: 13, packs: ["frontend"], regions: [], skill: -0.05, idleDays: 0 },
+  { id: "atlas", name: "Atlas", tagline: "Backend engineer learning agents", seed: 59, days: 49, dayOff: 0.3, stepsPerSession: 7, newPerSession: 2, newInTotal: 34, packs: ["backend", "ai"], regions: ["Concurrency", "AI", "Database"], skill: -0.05, idleDays: 2 },
+  { id: "sable", name: "Sable", tagline: "Has not reviewed in a month", seed: 67, days: 40, dayOff: 0.3, stepsPerSession: 7, newPerSession: 2, newInTotal: 30, packs: ["backend", "frontend"], regions: [], skill: 0, idleDays: 30 },
+  { id: "juno", name: "Juno", tagline: "Full-stack interview prep", seed: 73, days: 28, dayOff: 0.15, stepsPerSession: 9, newPerSession: 3, newInTotal: 40, packs: ["backend", "frontend"], regions: ["Architecture", "Frontend", "Network", "Database"], skill: 0.1, idleDays: 0 },
+  { id: "pixel", name: "Pixel", tagline: "Ten minutes a day, every day", seed: 89, days: 70, dayOff: 0.05, stepsPerSession: 4, newPerSession: 1, newInTotal: 44, packs: ["ai", "frontend", "backend"], regions: ["AI", "Frontend", "Backend"], skill: 0.05, idleDays: 0 },
+  { id: "orbit", name: "Orbit", tagline: "First session", seed: 97, days: 2, dayOff: 0, stepsPerSession: 6, newPerSession: 3, newInTotal: 6, packs: ["ai"], regions: [], skill: 0, idleDays: 0 },
 ];
 
 function simulate(learner: Learner) {
   const { conn } = openStore(":memory:");
   ensureSchema(conn);
-  loadCurriculum(conn);
+  for (const pack of learner.packs) addCurriculum(conn, pack);
 
   let seed = learner.seed;
   const random = () => {
@@ -74,7 +76,8 @@ function simulate(learner: Learner) {
 
     for (let step = 0; step < learner.stepsPerSession; step++) {
       clock = new Date(clock.getTime() + 4 * 60_000);
-      const next = nextQuestion(ctx, { region }, clock);
+      const inArea = nextQuestion(ctx, { area: region }, clock);
+      const next = inArea.mode === "none" && region ? nextQuestion(ctx, {}, clock) : inArea;
       if (next.mode === "none") break;
       if (next.mode === "introduce") {
         if (introduced >= learner.newPerSession || exposures >= learner.newInTotal) break;
@@ -105,14 +108,16 @@ const index = LEARNERS.map((learner) => {
   const state = simulate(learner);
   const learned = state.nodes.filter((node) => node.stability !== null);
   const connections = state.edges.filter((edge) => edge.kind === "ASSOCIATED");
-  const regions = [...new Set(state.nodes.map((node) => node.region))].sort().map((name) => ({
-    name,
-    concepts: state.nodes.filter((node) => node.region === name).length,
-    learned: learned.filter((node) => node.region === name).length,
+  const domains = state.domains.map((domain) => ({
+    name: domain.name,
+    color: domain.color,
+    concepts: state.nodes.filter((node) => node.domain === domain.name).length,
+    learned: learned.filter((node) => node.domain === domain.name).length,
   }));
   // Numbers are rounded: the snapshot is for looking at, not for restoring a brain.
   const snapshot = {
     at: state.at,
+    domains: state.domains,
     nodes: state.nodes.map((node) => ({
       ...node,
       stability: node.stability === null ? null : Number(node.stability.toFixed(2)),
@@ -133,7 +138,7 @@ const index = LEARNERS.map((learner) => {
     recall: learned.length ? Number((learned.reduce((sum, node) => sum + node.retrievability, 0) / learned.length).toFixed(2)) : 0,
     connections: connections.length,
     fused: connections.filter((edge) => edge.fused).length,
-    regions,
+    domains,
   };
   console.log(
     `hub: ${entry.id.padEnd(6)} ${String(entry.learned).padStart(2)} learned, ${String(entry.connections).padStart(2)} connections, ` +

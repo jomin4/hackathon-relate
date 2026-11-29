@@ -2,7 +2,7 @@ import { Html } from "@react-three/drei";
 import { useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { type BrainState, type Focus, REGIONS } from "./brainData";
+import { type BrainState, type Focus, inArea, tintOf } from "./brainData";
 import { layoutConcepts } from "./layout";
 
 const sphere = new THREE.SphereGeometry(1, 16, 16);
@@ -25,12 +25,13 @@ export function Concepts({ brain, state, focus }: { brain: THREE.Object3D; state
   const halos = useRef<THREE.InstancedMesh>(null);
   const [hovered, setHovered] = useState<number | null>(null);
 
-  const positions = useMemo(() => layoutConcepts(brain, state.nodes, state.edges), [brain, state]);
+  const positions = useMemo(() => layoutConcepts(brain, state.nodes, state.edges, state.domains), [brain, state]);
+  const tint = useMemo(() => tintOf(state), [state]);
 
-  // The concepts the URL asked for: one concept, or every concept of a region. Null means no focus.
+  // The concepts the URL asked for: one concept, or every concept of a domain or topic. Null means no focus.
   const focusIds = useMemo(() => {
     const ids = state.nodes
-      .filter((node) => (focus.concept ? node.id === focus.concept : focus.region ? node.region === focus.region : false))
+      .filter((node) => (focus.concept ? node.id === focus.concept : focus.area ? inArea(node, focus.area) : false))
       .map((node) => node.id);
     return ids.length ? new Set(ids) : null;
   }, [state, focus]);
@@ -80,13 +81,13 @@ export function Concepts({ brain, state, focus }: { brain: THREE.Object3D; state
       scratch.scale.setScalar(radius);
       scratch.updateMatrix();
       cores.current!.setMatrixAt(index, scratch.matrix);
-      color.set(REGIONS[node.region]?.color ?? "#ffffff").lerp(new THREE.Color("#ffffff"), light * 0.3);
+      color.set(tint(node)).lerp(new THREE.Color("#ffffff"), light * 0.3);
       cores.current!.setColorAt(index, color.multiplyScalar(0.2 + light * 0.8));
 
       scratch.scale.setScalar(radius * (1.6 + light * 1.3));
       scratch.updateMatrix();
       halos.current!.setMatrixAt(index, scratch.matrix);
-      color.set(REGIONS[node.region]?.color ?? "#ffffff");
+      color.set(tint(node));
       halos.current!.setColorAt(index, color.multiplyScalar(light * 0.35));
     });
     for (const mesh of [cores.current, halos.current]) {
@@ -95,7 +96,7 @@ export function Concepts({ brain, state, focus }: { brain: THREE.Object3D; state
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
     }
-  }, [state, positions, focusIds, focus]);
+  }, [state, positions, focusIds, focus, tint]);
 
   const lines = useMemo(() => {
     const byId = new Map(state.nodes.map((node) => [node.id, node]));
@@ -112,7 +113,7 @@ export function Concepts({ brain, state, focus }: { brain: THREE.Object3D; state
       } else if (edge.fused) {
         color.copy(FUSED_COLOR);
       } else {
-        color.set(REGIONS[byId.get(edge.source)?.region ?? ""]?.color ?? "#ffffff").multiplyScalar(0.2 + edge.strength * 0.8);
+        color.set(byId.has(edge.source) ? tint(byId.get(edge.source)!) : "#ffffff").multiplyScalar(0.2 + edge.strength * 0.8);
       }
       // With a focus, only the lines that touch it keep their light.
       if (focusIds && !focusIds.has(edge.source) && !focusIds.has(edge.target)) color.multiplyScalar(DIMMED);
@@ -124,7 +125,7 @@ export function Concepts({ brain, state, focus }: { brain: THREE.Object3D; state
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
     geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
     return geometry;
-  }, [state, positions, focusIds]);
+  }, [state, positions, focusIds, tint]);
 
   useEffect(() => () => lines.dispose(), [lines]);
 
@@ -160,7 +161,7 @@ export function Concepts({ brain, state, focus }: { brain: THREE.Object3D; state
           <div className="tip">
             <strong>{hoveredNode.name}</strong>
             <span>
-              {hoveredNode.region} · {hoveredNode.state}
+              {hoveredNode.domain} / {hoveredNode.topic} · {hoveredNode.state}
               {hoveredNode.stability !== null && ` · recall ${Math.round(hoveredNode.retrievability * 100)}%`}
             </span>
             <em>{hoveredNode.summary}</em>

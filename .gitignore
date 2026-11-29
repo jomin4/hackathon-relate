@@ -23,3 +23,6 @@ Thumbs.db
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Local MCP connections for development (the Blender modeling tool). Not part of the project.
+.mcp.json

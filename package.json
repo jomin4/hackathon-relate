@@ -9,6 +9,7 @@
     "node": ">=20"
   },
   "scripts": {
+    "prepare": "npm run build:web",
     "mcp": "tsx src/server/index.ts",
     "view": "tsx src/server/index.ts --view",
     "seed": "tsx src/seed/load.ts",

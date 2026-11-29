@@ -12,11 +12,12 @@ developer watches it as a 3D brain at http://localhost:4319 (or the Vite dev pag
 
 | Moment | Tool |
 |---|---|
-| Start of a session, or before explaining a backend concept | `brain_state` |
+| Start of a session, or before explaining a backend concept | `brain_state` (add `region` for the full list of ids) |
 | Right after you explained a concept | `log_exposure` |
 | The developer wants practice, or there is a natural pause | `next_question` |
 | The developer answered your question | `record_answer` |
 | The answer was wrong (rating 1) | `find_gap` |
+| The developer asks to see their brain, or where a concept sits | `open_brain` |
 
 ## Rules
 
@@ -34,7 +35,12 @@ developer watches it as a 3D brain at http://localhost:4319 (or the Vite dev pag
    it names before returning to the original concept.
 7. **Use ids from `brain_state`.** For a concept the brain does not have, call `log_exposure` with
    `region` and `summary` to create it; do not invent ids for the other tools.
-8. **Do not log exposure for things you did not actually explain,** and do not record an answer the
+8. **Show, do not describe.** When the developer asks to see their brain, call `open_brain` (pass
+   `concept` or `region` to highlight it). If the result says the browser did not open, give the URL.
+9. **A shaky prerequisite blocks what is built on it.** `next_question` will not introduce a concept
+   whose prerequisite was only recalled with difficulty, and `find_gap` reports such a prerequisite
+   as fragile. Do not skip ahead on your own.
+10. **Do not log exposure for things you did not actually explain,** and do not record an answer the
    developer did not actually give.
 
 ## One question, start to finish

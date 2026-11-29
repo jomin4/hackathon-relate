@@ -30,6 +30,14 @@ export const REGIONS: Record<string, { lobe: string; color: string }> = {
   Concurrency: { lobe: "occipital", color: "#6ea8ff" },
 };
 
+/** What the view should turn to and highlight. Set by the URL: ?focus=<concept id> or ?region=<name>. */
+export type Focus = { concept: string | null; region: string | null };
+
+export function readFocus(): Focus {
+  const params = new URLSearchParams(window.location.search);
+  return { concept: params.get("focus"), region: params.get("region") };
+}
+
 /** Polls the Engram server. The state changes whenever the agent records an answer. */
 export function useBrainState(intervalMs = 2000) {
   const [state, setState] = useState<BrainState | null>(null);

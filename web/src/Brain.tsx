@@ -1,7 +1,7 @@
 import { useGLTF } from "@react-three/drei";
 import { useMemo } from "react";
 import * as THREE from "three";
-import { type BrainState, REGIONS } from "./brainData";
+import { type BrainState, type Focus, REGIONS } from "./brainData";
 import { Concepts } from "./Concepts";
 
 const BRAIN_URL = "/brain.glb";
@@ -45,7 +45,7 @@ function shellMaterial(color: string, strength: number) {
   });
 }
 
-export function Brain({ state }: { state: BrainState | null }) {
+export function Brain({ state, focus }: { state: BrainState | null; focus: Focus }) {
   const { scene } = useGLTF(BRAIN_URL);
 
   const brain = useMemo(() => {
@@ -68,7 +68,7 @@ export function Brain({ state }: { state: BrainState | null }) {
   return (
     <group>
       <primitive object={brain} />
-      {state && <Concepts brain={brain} state={state} />}
+      {state && <Concepts brain={brain} state={state} focus={focus} />}
     </group>
   );
 }

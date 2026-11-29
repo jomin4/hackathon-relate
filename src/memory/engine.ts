@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Connection } from "@relate/relate";
-import { CONSOLIDATED_DAYS, DUE_BELOW, FUSE_THRESHOLD, recallExpr, recallParams } from "../graph/recall.js";
+import { CONSOLIDATED_DAYS, DUE_BELOW, FUSE_THRESHOLD, SOLID_DAYS, recallExpr, recallParams } from "../graph/recall.js";
 import { type Grade, type Memory, recallStability, retrievability, review } from "./fsrs.js";
 
 export type Context = { conn: Connection; sessionId: string; agent: string };
@@ -334,7 +334,8 @@ const RUBRIC =
 /**
  * Core query 1. Picks what to ask now:
  * a learned concept that is fading, preferring the one whose recall also refreshes the most fading prerequisites;
- * then a concept that was explained but never tested; then a new concept whose prerequisites are all learned.
+ * then a concept that was explained but never tested; then a new concept whose prerequisites are all solid
+ * (learned, and stable for at least SOLID_DAYS: a prerequisite recalled only with difficulty does not open the next concept).
  */
 export function nextQuestion(ctx: Context, input: { region?: string } = {}, now = new Date()) {
   const rows = ctx.conn.query(
@@ -345,7 +346,7 @@ export function nextQuestion(ctx: Context, input: { region?: string } = {}, now 
      WITH c, reg, recall, collect(d) AS direct
      WITH c, reg, recall,
           [x IN direct | x.name] AS prerequisites,
-          [x IN direct WHERE x.stability IS NULL | x.name] AS missing
+          [x IN direct WHERE x.stability IS NULL OR x.stability < $solid | x.name] AS missing
      WITH c, reg, recall, prerequisites,
           CASE WHEN c.stability IS NOT NULL AND recall < $due THEN 'review'
                WHEN c.stability IS NULL AND c.state = 'exposed' AND size(missing) = 0 THEN 'first_test'
@@ -360,7 +361,7 @@ export function nextQuestion(ctx: Context, input: { region?: string } = {}, now 
      ORDER BY CASE mode WHEN 'review' THEN 0 WHEN 'first_test' THEN 1 ELSE 2 END,
               size(covers) DESC, recall ASC, size(prerequisites) ASC, id ASC
      LIMIT 3`,
-    { ...recallParams(now), due: DUE_BELOW, region: input.region ?? null },
+    { ...recallParams(now), due: DUE_BELOW, solid: SOLID_DAYS, region: input.region ?? null },
   ).rows;
 
   if (rows.length === 0) {
@@ -375,8 +376,8 @@ export function nextQuestion(ctx: Context, input: { region?: string } = {}, now 
         ? `Recall has fallen to ${Math.round(recall * 100)}%.` +
           (covers.length ? ` Answering it also refreshes ${covers.length} fading prerequisite(s): ${covers.join(", ")}.` : "")
         : row.mode === "first_test"
-          ? "It was explained but never recalled. Its prerequisites are learned."
-          : "New, and every prerequisite is already learned.";
+          ? "It was explained but never recalled. Its prerequisites are solid."
+          : "New, and every prerequisite is solidly learned.";
     return {
       mode: row.mode as "review" | "first_test" | "introduce",
       concept: { id: String(row.id), name: String(row.name), summary: String(row.summary), region: String(row.region) },
@@ -405,7 +406,7 @@ export function nextQuestion(ctx: Context, input: { region?: string } = {}, now 
 
 /**
  * Core query 3. After a wrong answer: walks REQUIRES edges down from the concept and
- * returns the weakest prerequisites, each with the path that leads to it.
+ * returns the weak prerequisites (never learned, fading, or fragile), weakest first, each with the path that leads to it.
  */
 export function findGap(ctx: Context, input: { concept: string }, now = new Date()) {
   const concept = findConcept(ctx.conn, input.concept);
@@ -417,31 +418,43 @@ export function findGap(ctx: Context, input: { concept: string }, now = new Date
      WITH p, path ORDER BY length(path) ASC
      WITH p, head(collect(path)) AS path
      WITH p, path, ${recallExpr("p")} AS recall
-     RETURN p.id AS id, p.name AS name, p.state AS state, recall,
+     WHERE recall < $due OR p.stability < $solid
+     RETURN p.id AS id, p.name AS name, p.state AS state, recall, p.stability AS stability,
             length(path) AS hops, [n IN nodes(path) | n.name] AS chain
-     ORDER BY recall ASC, hops ASC, id ASC
+     ORDER BY recall ASC, stability ASC, hops ASC, id ASC
      LIMIT 3`,
-    { ...recallParams(now), id: concept.id },
+    { ...recallParams(now), due: DUE_BELOW, solid: SOLID_DAYS, id: concept.id },
   ).rows;
 
-  const gaps = rows.map((row) => ({
-    concept: { id: String(row.id), name: String(row.name), state: String(row.state) },
-    recall: round(Number(row.recall)),
-    hops: Number(row.hops),
-    path: (row.chain as string[]).join(" -> "),
-    due: Number(row.recall) < DUE_BELOW,
-  }));
-  const weak = gaps.filter((gap) => gap.due);
+  const weak = rows.map((row) => {
+    const stability = row.stability === null ? null : Number(row.stability);
+    const recall = Number(row.recall);
+    return {
+      concept: { id: String(row.id), name: String(row.name), state: String(row.state) },
+      recall: round(recall),
+      stabilityDays: stability === null ? null : round(stability),
+      hops: Number(row.hops),
+      path: (row.chain as string[]).join(" -> "),
+      why:
+        stability === null
+          ? "never learned"
+          : recall < DUE_BELOW
+            ? `fading: recall is down to ${Math.round(recall * 100)}%`
+            : `fragile: recalled only with difficulty, stable for ${round(stability, 1)} day(s)`,
+    };
+  });
+  const hasPrerequisites =
+    Number(ctx.conn.query("MATCH (:Concept {id: $id})-[:REQUIRES]->(p) RETURN count(p) AS n", { id: concept.id }).rows[0].n) > 0;
 
   return {
     ok: true as const,
     concept: { id: concept.id, name: concept.name },
     gaps: weak,
     message:
-      gaps.length === 0
+      !hasPrerequisites
         ? "This concept has no prerequisites. The gap is in the concept itself: explain it again, then test it."
         : weak.length === 0
           ? "Every prerequisite is well remembered. The gap is in the concept itself: explain it again, then test it."
-          : `Weakest prerequisite: ${weak[0].concept.name} (recall ${Math.round(weak[0].recall * 100)}%). Go back to it first, then return to ${concept.name}.`,
+          : `Weakest prerequisite: ${weak[0].concept.name} (${weak[0].why}). Go back to it first, then return to ${concept.name}.`,
   };
 }

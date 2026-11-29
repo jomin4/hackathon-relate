@@ -20,6 +20,14 @@ export function recallParams(at: Date) {
 /** Below this probability of recall a learned concept is due for review. */
 export const DUE_BELOW = 0.9;
 
+/**
+ * A learned concept below this stability (in days) is fragile: it was only recalled with
+ * difficulty or was just forgotten. A first answer graded 3 gives about 3 days, graded 2
+ * about 1 day. Nothing new is built on a fragile prerequisite, and find_gap reports it
+ * even right after a review, when its probability of recall is still near 100%.
+ */
+export const SOLID_DAYS = 2;
+
 /** An association at or above this strength is fused: long-term memory. */
 export const FUSE_THRESHOLD = 0.8;
 

@@ -10,13 +10,16 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** The persistent store. One file is one learner's brain. */
 export const DEFAULT_STORE = resolve(repoRoot, "data", "brain.rl");
 
+/** A relative path is resolved from the repository root, not from the current directory. */
+export const resolveStore = (requested: string) =>
+  requested === ":memory:" || isAbsolute(requested) ? requested : resolve(repoRoot, requested);
+
 /**
  * Open the Relate store. Set ENGRAM_DB to use another path or ":memory:".
- * A relative path is resolved from the repository root, not from the current directory.
  * Relate allows one writable open per store, so only the server opens it.
  */
 export function openStore(requested: string = process.env.ENGRAM_DB ?? DEFAULT_STORE) {
-  const path = requested === ":memory:" || isAbsolute(requested) ? requested : resolve(repoRoot, requested);
+  const path = resolveStore(requested);
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = Database.open(path);
   return { db, conn: db.connect(), path };

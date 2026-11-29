@@ -20,3 +20,6 @@ Thumbs.db
 .idea/
 
 # NOTE: do NOT ignore the Relate store (data/*.rl). Judges must be able to inspect it.
+
+# Claude Code local settings
+.claude/settings.local.json

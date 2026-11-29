@@ -119,7 +119,11 @@ relate --version
 - [x] Relate 설치 확인: v1.2.0 (2026-11-29)
 - [x] 아이디어 확정 (2026-11-29): 백엔드 개발자용 학습 튜터 + 3D 뇌. 12절 참고.
 - [x] 언어/런타임 확정 (2026-11-29): Node.js + TypeScript. 12절 참고.
-- [ ] 3D 모델링 도구 연결 (사용자가 연결 예정) → 뇌 모델 `web/public/brain.glb` 제작
+- [x] Node 프로젝트 뼈대와 패키지 설치 (2026-11-29). 13절 참고.
+- [x] MCP SDK 동작 확인 (2026-11-29): `npm run smoke`가 서버를 띄워 도구 목록 조회와 호출까지 통과.
+- [x] 화면 뼈대 동작 확인 (2026-11-29): `npm run web`으로 three.js 장면이 브라우저에 그려짐.
+- [ ] 3D 모델링 도구 연결: Blender + MCP for Blender. Blender가 아직 설치되어 있지 않다. 13절 참고.
+- [ ] 뇌 모델 `web/public/brain.glb` 제작
 - [ ] Relate CLI를 npm 패키지와 같은 버전으로 올리기 (CLI 1.2.0, npm 1.4.0. 설치 스크립트 재실행)
 
 ## 8. 아이디어 후보 (검토 기록)
@@ -337,3 +341,40 @@ web/public/brain.glb 뇌 모델
 ### 미정
 
 - 임베딩 모델 (확장 5번을 할 때 정한다).
+
+## 13. 개발 환경 (2026-11-29 설정)
+
+### 명령
+
+| 명령 | 하는 일 |
+|---|---|
+| `npm install` | 서버와 화면의 패키지를 한 번에 설치 |
+| `npm run smoke` | MCP 서버를 메모리 저장소로 띄워 도구 목록 조회와 호출을 시험 |
+| `npm run mcp` | MCP 서버 실행 (stdio). 저장소는 `data/brain.rl`, `ENGRAM_DB`로 바꿀 수 있다 |
+| `npm run web` | 화면 개발 서버 (http://localhost:5173) |
+| `npm run build:web` | 화면 빌드 (`web/dist`, 커밋하지 않는다) |
+| `npm run typecheck` | 서버와 화면의 타입 검사 |
+
+### 설치된 버전
+
+`@relate/relate` 1.4.0, `@modelcontextprotocol/sdk` 1.32.2, `zod` 4, `react` 19, `three` 0.187, `@react-three/fiber` 9, `@react-three/drei` 10, `vite` 8, `typescript` 7, `tsx` 4.
+
+### 알아둘 점
+
+- 패키지는 루트 `package.json` 하나로 관리한다. 화면 설정은 `web/vite.config.ts`, `web/tsconfig.json`에 있다.
+- `@relate/relate`는 CommonJS다. `import relate from "@relate/relate"` 뒤에 `const { Database } = relate`로 꺼낸다 (`src/graph/db.ts`).
+- MCP 서버에서 `console.log`를 쓰지 않는다. stdout은 MCP 통신에 쓰이므로 로그는 `console.error`로 낸다.
+- `npm install` 때 `koffi`, `esbuild`의 설치 스크립트가 실행되지 않았다는 경고가 나온다. 그 상태로 시험과 빌드가 모두 통과했다. README에 경고를 무시해도 된다고 적는다.
+- 이 PC는 셸마다 Node 버전이 다르다 (Git Bash 24, PowerShell 26). 둘 다 동작한다. `package.json`의 요구 버전은 20 이상이다.
+- Claude Code의 화면 미리보기 설정은 `.claude/launch.json`에 있다 (`engram-web`).
+
+### 3D 모델링 도구: Blender + MCP for Blender
+
+- 도구: Blender와 `mcp-for-blender` (저장소 `ahujasid/blender-mcp`, 제3자 제작, GPL-3.0). Claude Code가 Blender를 조작해 모델을 만들고 glTF로 내보낸다.
+- 이 도구는 모델 제작에만 쓴다. 저장소에는 결과물인 `web/public/brain.glb`만 넣는다. 제출물의 "Tools used"에 적는다.
+- 설치 순서 (README 기준, 2026-11-29 확인):
+  1. Blender 설치: `winget install --id BlenderFoundation.Blender -e`
+  2. 연결 설정과 애드온 설치: `uvx mcp-for-blender setup` (uv 0.13.7은 이미 설치되어 있다). Claude 설정 파일에 `blender` 항목을 추가하고 백업을 남긴다.
+  3. Claude 앱을 완전히 종료했다가 다시 연다 (Windows는 시스템 트레이에서 종료).
+  4. Blender를 연다. 애드온이 서버를 시작한다.
+- 내보내기 형식은 glTF 바이너리(`.glb`). 영역별로 메시를 나누거나 이름을 붙여 둔다.

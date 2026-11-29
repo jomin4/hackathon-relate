@@ -125,6 +125,9 @@ relate --version
 - [x] Blender 5.3.0과 MCP 애드온 설치, 프로젝트 `.mcp.json`에 연결 설정 (2026-11-29). 13절 참고.
 - [x] Blender 도구 동작 확인 (2026-11-29): 앱 재시작 후 세션에서 Blender 5.3.0에 연결되어 코드 실행과 장면 조회가 된다.
 - [x] 뇌 모델 `web/public/brain.glb` 제작 (2026-11-29): 약 13만 6천 삼각형, 955 KB. 화면에서 반투명으로 그려지는 것 확인. 14절 참고.
+- [x] 개념 시드 53개와 스키마, 뇌 상태 질의(핵심 질의 5), HTTP API, 뇌 안의 노드·연결선 표시 (2026-11-29). 15절 참고.
+- [ ] 기억 알고리즘과 나머지 MCP 도구 4개 (`log_exposure`, `next_question`, `record_answer`, `find_gap`)
+- [ ] 도구 호출 재생 스크립트로 예시 뇌 다시 만들기 (지금의 `data/brain.rl`은 임시 예시 상태다)
 - [ ] Relate CLI를 npm 패키지와 같은 버전으로 올리기 (CLI 1.2.0, npm 1.4.0. 설치 스크립트 재실행)
 
 ## 8. 아이디어 후보 (검토 기록)
@@ -351,7 +354,10 @@ web/public/brain.glb 뇌 모델
 |---|---|
 | `npm install` | 서버와 화면의 패키지를 한 번에 설치 |
 | `npm run smoke` | MCP 서버를 메모리 저장소로 띄워 도구 목록 조회와 호출을 시험 |
-| `npm run mcp` | MCP 서버 실행 (stdio). 저장소는 `data/brain.rl`, `ENGRAM_DB`로 바꿀 수 있다 |
+| `npm run mcp` | MCP 서버(stdio)와 화면용 HTTP를 함께 실행. 저장소는 `data/brain.rl`, `ENGRAM_DB`로 바꿀 수 있다 |
+| `npm run view` | 화면용 HTTP만 실행 (에이전트 없이 뇌 보기). 포트 4319, `ENGRAM_PORT`로 바꿀 수 있다 |
+| `npm run seed` | 개념 시드를 저장소에 적재. 기억 상태는 유지한다 |
+| `npm run seed -- --demo` | 저장소를 지우고 시드와 임시 예시 학습 상태를 적재 |
 | `npm run web` | 화면 개발 서버 (http://localhost:5173) |
 | `npm run build:web` | 화면 빌드 (`web/dist`, 커밋하지 않는다) |
 | `npm run typecheck` | 서버와 화면의 타입 검사 |
@@ -460,3 +466,38 @@ web/public/brain.glb 뇌 모델
 - 안쪽 구조 묶음에는 해마, 소뇌, 뇌간이 모두 들어 있었다. 소뇌는 주름이 없는 매끈한 덩어리다.
 - 화면: `web/src/Brain.tsx`. 가장자리가 밝은 반투명 껍질 셰이더(가산 혼합)를 쓴다. 해마만 불투명하다. 미리보기 그림은 `docs/brain-preview.jpg`.
 - 원본 묶음은 저장소에 넣지 않는다. 임시 폴더에 받아 썼다.
+
+## 15. 노드와 연결선 구현 (2026-11-29)
+
+### 데이터 흐름
+
+```
+data/brain.rl ──Relate 질의──▶ src/graph/brainState.ts ──▶ GET /api/brain (src/server/http.ts) ──▶ web (2초마다 조회)
+```
+
+- `GET /api/brain`: 모든 개념과 지금의 떠올릴 확률, 모든 연결을 돌려준다. `?at=2027-03-01T00:00:00Z`처럼 시점을 주면 그 시점의 확률을 계산한다 (시간 슬라이더에 쓸 것).
+- 떠올릴 확률은 Cypher 안에서 계산한다: `(1 + 19/81 × 지난 일수 / 안정성) ^ -0.5` (FSRS 망각 곡선).
+- Engram 서버는 `web/dist`가 있으면 화면도 함께 제공한다. `npm run build:web` 뒤 `npm run view`를 실행하면 http://localhost:4319 하나로 본다.
+- 개발 중에는 `npm run view`와 `npm run web`을 함께 켠다. Vite가 `/api`를 4319로 넘긴다. Claude Code 미리보기 설정은 `engram-api`, `engram-web`.
+- 저장소는 쓰기 모드로 한 번만 열린다. `npm run seed`를 돌리기 전에 Engram 서버를 끈다.
+
+### 시드
+
+- `src/seed/concepts.ts`: 개념 53개, 영역 4개, 선수 관계 65개. 영역을 넘는 선수 관계도 있다 (예: Row locking → Mutex).
+- `--demo` 상태는 고정된 난수로 만든 임시 값이다. 재생 스크립트가 생기면 실제 도구 호출 기록으로 바꾼다.
+- 개념 상태: `new`(만난 적 없음), `exposed`(설명만 들음), `learning`, `consolidated`.
+- 결합 기준: `ASSOCIATED.strength` 0.8 이상 (`FUSE_THRESHOLD`).
+
+### 화면
+
+- 분야와 엽의 대응 (`web/src/brainData.ts`의 `REGIONS`): Architecture → 전두엽, Network → 두정엽, Database → 측두엽, Concurrency → 후두엽. 분야를 늘릴 때는 여기와 시드만 고친다.
+- 배치 (`web/src/layout.ts`): 개념 id의 해시로 해당 엽 표면의 한 점을 고르고 안쪽으로 당겨 놓는다. 같은 개념은 항상 같은 자리에 온다. 그다음 `ASSOCIATED` 연결의 강도만큼 두 개념을 서로 당긴다. 결합된 쌍은 거의 맞닿는다.
+- 표시 (`web/src/Concepts.tsx`): 밝기 = 떠올릴 확률, 크기 = 복습 횟수. 선수 관계는 아주 흐린 선, 연결은 강도에 따라 밝아지고, 결합된 연결은 흰 선이다. 노드에 마우스를 올리면 이름, 상태, 확률, 설명이 뜬다.
+- 뇌 껍질은 노드가 묻히지 않게 어둡게 낮췄다. 분야가 없는 엽은 회색이다.
+- `brain.glb`는 좌표가 정수로 압축되어 있다. 꼭짓점 위치를 읽을 때는 `fromBufferAttribute` 뒤에 `matrixWorld`를 적용해야 한다.
+
+### 아직 없는 것
+
+- 결합되는 순간의 애니메이션 (지금은 상태가 바뀌면 위치가 바로 바뀐다).
+- 실시간 갱신은 2초 간격 조회다. 필요하면 서버가 밀어 주는 방식으로 바꾼다.
+- 해마에서 새 개념이 생기는 연출.

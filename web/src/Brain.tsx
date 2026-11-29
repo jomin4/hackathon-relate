@@ -1,22 +1,16 @@
 import { useGLTF } from "@react-three/drei";
 import { useMemo } from "react";
 import * as THREE from "three";
+import { type BrainState, REGIONS } from "./brainData";
+import { Concepts } from "./Concepts";
 
 const BRAIN_URL = "/brain.glb";
 
-/** Tint per part. The mesh names are anatomical: `<part>_<L|R>` or `brainstem`. */
-const TINT: Record<string, string> = {
-  frontal: "#ff7a7a",
-  parietal: "#ffd166",
-  temporal: "#5fd38d",
-  occipital: "#6ea8ff",
-  cingulate: "#c58bff",
-  insula: "#ff9fd0",
-  medial: "#8f9bb3",
-  cerebellum: "#c9a48a",
-  brainstem: "#b8b0a0",
-  hippocampus: "#ffe066",
-};
+/** Lobes that hold a field of study take that field's colour. The rest stay neutral. */
+const LOBE_COLOR: Record<string, string> = Object.fromEntries(
+  Object.values(REGIONS).map((region) => [region.lobe, region.color]),
+);
+const NEUTRAL = "#7d8bb0";
 
 /**
  * A see-through shell: faint where the surface faces the camera, bright at grazing angles.
@@ -41,7 +35,7 @@ function shellMaterial(color: string, strength: number) {
       varying vec3 vView;
       void main() {
         float rim = 1.0 - abs(dot(normalize(vNormal), normalize(vView)));
-        float alpha = (0.02 + pow(rim, 2.6) * 0.42) * uStrength;
+        float alpha = (0.012 + pow(rim, 2.8) * 0.3) * uStrength;
         gl_FragColor = vec4(uColor, alpha);
       }`,
     transparent: true,
@@ -51,7 +45,7 @@ function shellMaterial(color: string, strength: number) {
   });
 }
 
-export function Brain() {
+export function Brain({ state }: { state: BrainState | null }) {
   const { scene } = useGLTF(BRAIN_URL);
 
   const brain = useMemo(() => {
@@ -59,17 +53,24 @@ export function Brain() {
     root.traverse((node) => {
       if (!(node instanceof THREE.Mesh)) return;
       const part = node.name.split("_")[0];
-      const color = TINT[part] ?? "#9fb4ff";
-      node.material =
-        part === "hippocampus"
-          ? new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 })
-          : shellMaterial(color, part === "medial" ? 0.5 : 1);
-      node.renderOrder = part === "hippocampus" ? 0 : 1;
+      if (part === "hippocampus") {
+        node.material = shellMaterial("#ffe066", 1.6);
+      } else {
+        const fieldColor = LOBE_COLOR[part];
+        node.material = shellMaterial(fieldColor ?? NEUTRAL, fieldColor ? 0.75 : 0.35);
+      }
+      node.renderOrder = 1;
+      node.raycast = () => null; // only concepts react to the pointer
     });
     return root;
   }, [scene]);
 
-  return <primitive object={brain} />;
+  return (
+    <group>
+      <primitive object={brain} />
+      {state && <Concepts brain={brain} state={state} />}
+    </group>
+  );
 }
 
 useGLTF.preload(BRAIN_URL);

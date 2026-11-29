@@ -386,3 +386,65 @@ web/public/brain.glb 뇌 모델
 - 데이터 수집(telemetry)은 꺼져 있다. 도구의 `user_prompt` 인자는 사용자의 말을 제3자 도구에 넘기는 항목이므로 비워 둔다.
 - 외부 에셋 라이브러리와 생성기(Poly Haven, Sketchfab, 3D 생성 등)는 모두 꺼져 있다. 뇌 모델은 Blender 코드로 직접 만든다. 켜려면 라이선스와 비용을 먼저 확인한다.
 - 내보내기 형식은 glTF 바이너리(`.glb`). 영역별로 메시를 나누거나 이름을 붙여 둔다.
+
+## 14. 뇌 모델 자료 조사 (2026-11-29)
+
+### 결론
+
+실제 MRI에서 만든 공개 메시인 **Brainder "Brain for Blender"** 를 원본으로 쓴다. 손으로 조형하는 것보다 주름(이랑과 고랑)이 실제와 같고, 이미 영역별 파일로 나뉘어 있다.
+
+- 출처: https://brainder.org/brain-for-blender (제작 Anderson Winkler)
+- 원자료: 3T MRI T1 영상 12장 평균, FreeSurfer 5.2.0으로 표면 추출
+- 라이선스: **CC BY-SA 3.0 Unported** (출처 표시, 동일 조건 변경 허락)
+- 표면: pial(바깥 표면), white, inflated. 형식은 obj, ply 등. 색 정보는 없다.
+- 영역 분할: Desikan-Killiany(DK), Destrieux, DKT. 영역 하나가 파일 하나.
+- 피질 아래 구조 묶음(`subcortical`)이 따로 있다. 해마, 소뇌, 뇌간이 들어 있는지는 페이지에 없어 내려받아 확인해야 한다.
+
+### 내려받을 파일 (아직 내려받지 않았다)
+
+기준 주소: `https://s3.us-east-2.amazonaws.com/brainder/software/brain4blender/smallfiles/`
+
+| 파일 | 용량 | 용도 |
+|---|---|---|
+| `pial_DK_obj.tar.bz2` | 7.8 MB | 영역별로 나뉜 바깥 표면. 주 재료 |
+| `subcortical_obj.tar.bz2` | 3.2 MB | 해마 등 안쪽 구조 |
+| `pial_Full_obj.tar.bz2` | 6.6 MB | 반구 전체가 한 메시. 필요할 때만 |
+
+### 라이선스 처리
+
+- 규정 3절: 제3자 에셋은 사용할 권리가 있고 라이선스를 지키면 쓸 수 있다.
+- 코드는 MIT로 두고, 뇌 모델 파일만 CC BY-SA 3.0으로 따로 표시한다. `web/public/`에 모델용 라이선스 파일을 두고 README와 Devpost의 "Tools used"에 출처를 적는다.
+- 표시 문구: "Brain surface adapted from Brain for Blender by Anderson Winkler (https://brainder.org/brain-for-blender), CC BY-SA 3.0. Changes: regions merged into lobes, decimated, exported as glTF."
+- 남은 불확실성: 메시가 FreeSurfer의 출력물이라 FreeSurfer 라이선스 조건이 적용되는지 페이지만으로는 알 수 없다. 제작자가 CC BY-SA로 공개했으므로 그 조건을 따른다.
+
+### 검토하고 쓰지 않기로 한 것
+
+| 출처 | 라이선스 | 쓰지 않는 이유 |
+|---|---|---|
+| FreeSurfer fsaverage | FreeSurfer 라이선스 | 재배포 때 라이선스 본문을 함께 넣어야 하고 연구용 한정 조건이 있다 |
+| NeuroJSON BrainMeshLibrary | CC BY-SA 4.0 | 사면체 메시(.jmsh)라 표면 모델로 쓰기 번거롭다 |
+| BodyParts3D, Z-Anatomy | CC BY-SA 2.1 JP, CC BY-SA 4.0 | 해부도 기반 모델. Z-Anatomy의 뇌는 Brainder를 참고해 만든 것이라 원본을 쓰는 편이 낫다 |
+| NIH 3D 3DPX-021161 | CC BY 4.0 | 원자료와 영역 분할 여부가 불분명하다 |
+| Sketchfab의 뇌 모델들 | 모델마다 다름 | 원자료가 불분명하고 AI 생성물이 섞여 있다 |
+| Blender로 직접 조형 | 없음 | 라이선스 부담은 없지만 실제 주름을 재현하기 어렵다. Brainder를 쓸 수 없을 때의 대안 |
+
+### 해부학 기준값
+
+- 크기: 길이 약 167 mm, 너비 약 140 mm, 높이 약 93 mm (자료에 따라 길이 172, 너비 136).
+- 피질 표면의 약 3분의 2는 고랑 안쪽에 숨어 있다.
+- 엽: 전두엽(앞, 가장 큼), 두정엽(위 뒤), 측두엽(옆 아래), 후두엽(뒤).
+- 해마는 측두엽 안쪽에 있다. 새 기억을 장기기억으로 굳히는 데 관여한다.
+
+### 제작 계획
+
+1. `pial_DK`의 영역 파일(반구당 약 34개)을 Blender로 불러와 엽 단위로 합친다. 메시 이름은 해부학 이름(`frontal_L` 등)으로 둔다.
+2. 백엔드 분야와 엽의 대응은 모델이 아니라 앱 설정에 둔다. 분야를 늘릴 때 모델을 다시 만들지 않기 위해서다.
+3. 해마를 별도 메시로 넣는다 (새 개념이 생기는 자리).
+4. 면 수를 줄인다. 목표는 전체 6만~10만 삼각형, 파일 3 MB 이하.
+5. `.glb`로 내보내고 화면에서 반투명으로 그려 안쪽 노드가 보이는지 확인한다.
+
+### 화면 표현 참고
+
+- 반투명 껍질: `transparent`, `depthWrite: false`, 양면 그리기. 가장자리가 밝은 프레넬 효과는 직접 구현한다.
+- 압축: glTF Transform의 meshopt 또는 Draco.
+- 참고 구현: three-brain-js, SurfView.js (둘 다 three.js 기반 뇌 표면 뷰어).

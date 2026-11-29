@@ -34,6 +34,9 @@ const { tools } = await client.listTools();
 console.log("tools:", tools.map((tool) => tool.name).join(", "));
 check(tools.length === 5, "five tools are registered");
 
+const { prompts } = await client.listPrompts();
+check(prompts.map((p) => p.name).sort().join(",") === "quiz,status", "two prompts are registered: quiz, status");
+
 const start = await call("brain_state");
 check(start.concepts > 50 && start.learned === 0, `a new store holds the curriculum, nothing learned (${start.concepts} concepts)`);
 

@@ -26,3 +26,6 @@ Thumbs.db
 
 # Local MCP connections for development (the Blender modeling tool). Not part of the project.
 .mcp.json
+
+# Personal brains used while developing. The store judges inspect is data/brain.rl.
+*.local.rl

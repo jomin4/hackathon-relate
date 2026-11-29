@@ -128,7 +128,8 @@ relate --version
 - [x] 개념 시드 53개와 스키마, 뇌 상태 질의(핵심 질의 5), HTTP API, 뇌 안의 노드·연결선 표시 (2026-11-29). 15절 참고.
 - [x] 기억 알고리즘과 MCP 도구 5개 전부 (2026-11-29). 테스트 12개 통과, 실제 MCP 통신으로 확인. 16절 참고.
 - [x] 재생 스크립트로 예시 뇌 다시 만들기 (2026-11-29): `npm run replay`. `data/brain.rl`은 이제 실제 알고리즘이 만든 8주치 기록이다.
-- [ ] Claude Code용 스킬 파일과 MCP 연결 설정 예시
+- [x] Claude Code용 스킬 파일, 슬래시 명령 2개, MCP 연결 설정 예시 (2026-11-29). 17절 참고.
+- [ ] Claude Code에 연결해 실제 대화로 시험 (앱 재시작 필요)
 - [ ] README 작성 (영어), 새 환경에서 재현 확인
 - [ ] 결합 순간 애니메이션, 시간 슬라이더
 - [ ] Relate CLI를 npm 패키지와 같은 버전으로 올리기 (CLI 1.2.0, npm 1.4.0. 설치 스크립트 재실행)
@@ -562,3 +563,25 @@ data/brain.rl ──Relate 질의──▶ src/graph/brainState.ts ──▶ GET
 - 모의 학습자는 모델이 예측한 확률대로 답한다. 실제 사람의 기록이 아니다. README에 그렇게 적는다.
 - 새 개념을 도구로 추가할 때 id는 `<영역 앞 4자>-<이름>` 형식으로 만든다. 영어 이름이 아니면 id가 비어 버릴 수 있다.
 - 재생 스크립트는 날짜가 오늘 기준이라 실행할 때마다 `data/brain.rl`이 달라진다. 제출 직전에 한 번 다시 돌린다.
+
+## 17. 에이전트 연결 (2026-11-29)
+
+### 연결 설정
+
+- 예시: `.mcp.json.example`. 저장소 루트에서 `.mcp.json`으로 복사하면 Claude Code가 프로젝트를 열 때 읽는다.
+- 명령은 `node node_modules/tsx/dist/cli.mjs src/server/index.ts`다. `npm run mcp`를 쓰지 않는 이유: npm이 stdout에 머리말을 찍어 MCP 통신을 깨뜨린다.
+- `ENGRAM_DB`의 상대 경로는 저장소 루트 기준으로 풀린다 (`src/graph/db.ts`).
+- 예시는 개인 저장소 `data/my-brain.local.rl`을 쓴다. `*.local.rl`은 커밋하지 않는다. 심사자가 보는 예시 뇌는 `data/brain.rl`이고, 에이전트로 써 봐도 그 파일은 바뀌지 않는다.
+- 이 PC의 `.mcp.json`(커밋하지 않음)에는 `blender`와 `engram`이 절대 경로로 들어 있다. 개인 저장소는 예시 뇌를 복사해 만들었다.
+- MCP 서버가 화면용 HTTP(4319)도 함께 띄운다. 에이전트가 연결된 동안에는 `npm run view`를 따로 켜지 않는다.
+
+### 에이전트가 도구를 제때 쓰게 하는 장치 세 가지
+
+1. 서버 안내문(`instructions`)과 도구 설명: 어느 MCP 클라이언트에서나 들어간다.
+2. MCP 프롬프트 2개: `quiz`(복습 세션, `region` 인자 선택), `status`(요약만). Claude Code에서는 `/mcp__engram__quiz` 같은 슬래시 명령으로 보인다.
+3. Claude Code 스킬: `.claude/skills/engram/SKILL.md`. 저장소를 Claude Code로 열면 자동으로 잡힌다.
+
+### 아직 확인하지 못한 것
+
+- 실제 에이전트가 대화 중에 도구를 제때 호출하는지. 지금까지는 스크립트가 호출했다.
+- 슬래시 명령의 정확한 이름 형식은 클라이언트 버전에 따라 다를 수 있다.

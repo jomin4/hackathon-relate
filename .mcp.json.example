@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "engram": {
+      "command": "node",
+      "args": ["node_modules/tsx/dist/cli.mjs", "src/server/index.ts"],
+      "env": {
+        "ENGRAM_DB": "data/my-brain.local.rl"
+      }
+    }
+  }
+}

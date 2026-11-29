@@ -169,6 +169,50 @@ if (!viewOnly) {
     async (input) => reply(findGap(ctx, input)),
   );
 
+  // Prompts show up as slash commands in MCP clients (in Claude Code: /mcp__engram__quiz).
+  const prompt = (text: string) => ({ messages: [{ role: "user" as const, content: { type: "text" as const, text } }] });
+
+  server.registerPrompt(
+    "quiz",
+    {
+      title: "Quiz me",
+      description: "A short recall session: Engram picks what is fading, you answer, your brain updates.",
+      argsSchema: { region: z.string().optional().describe("Database, Network, Concurrency or Architecture") },
+    },
+    ({ region }) =>
+      prompt(
+        [
+          `Run a recall session with Engram${region ? ` on ${region}` : ""}. Five questions at most.`,
+          "For each question:",
+          `1. Call next_question${region ? ` with region "${region}"` : ""}.`,
+          "2. If the mode is introduce, explain the concept in three or four sentences, call log_exposure, then continue.",
+          "3. Ask me ONE question that makes me recall the concept. Do not show the answer. Stop and wait for my reply.",
+          "4. Grade my reply honestly from 1 to 4 and call record_answer. List in also_recalled the ids of other concepts I used correctly.",
+          "5. Tell me in one or two lines what changed: the new stability, any credited prerequisites, any fused connection. Then give the correct answer briefly if I missed something.",
+          "6. If I got it wrong (rating 1), call find_gap and make the next question about the weakest prerequisite it names.",
+          "Stop when next_question says nothing is due, or after five questions, and summarize the session.",
+        ].join("\n"),
+      ),
+  );
+
+  server.registerPrompt(
+    "status",
+    {
+      title: "How is my brain?",
+      description: "A plain summary of what you know, what is fading, and what to study next.",
+    },
+    () =>
+      prompt(
+        [
+          "Call brain_state and next_question, then tell me in a short summary:",
+          "- how many concepts I have learned and how many connections are fused,",
+          "- the three concepts closest to being forgotten, with their recall percentage,",
+          "- what Engram would ask next and why.",
+          "Do not start a quiz. Do not call record_answer or log_exposure.",
+        ].join("\n"),
+      ),
+  );
+
   await server.connect(new StdioServerTransport());
   console.error("engram: MCP server ready on stdio");
 }

@@ -3,6 +3,7 @@ import { Canvas } from "@react-three/fiber";
 import { Suspense } from "react";
 import { Brain } from "./Brain";
 import { REGIONS, readFocus, useBrainState } from "./brainData";
+import { follow } from "./hub/hubData";
 
 const focus = readFocus();
 
@@ -58,6 +59,11 @@ export function App() {
             <a href="/">Show the whole brain</a>
           </p>
         )}
+        <p className="key">
+          <a href="/hub" onClick={follow}>
+            Shared brains →
+          </a>
+        </p>
         <p className="key">Brightness is the chance of recall now. A white line is a fused connection.</p>
       </aside>
     </>

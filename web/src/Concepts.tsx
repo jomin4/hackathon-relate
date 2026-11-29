@@ -10,7 +10,7 @@ const scratch = new THREE.Object3D();
 const FUSED_COLOR = new THREE.Color("#fff4d6");
 
 /** How bright a concept is: its probability of recall. Unlearned concepts stay faint. */
-function glow(state: string, retrievability: number) {
+export function glow(state: string, retrievability: number) {
   if (state === "new") return 0.06;
   if (state === "exposed") return 0.16;
   return 0.25 + 0.75 * retrievability;

@@ -1,17 +1,17 @@
 import { OrbitControls } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
+import { Suspense } from "react";
+import { Brain } from "./Brain";
 
-// Placeholder scene. The brain model (public/brain.glb) and the concept nodes replace it.
+// In brain.glb, +Y is up and -Z is the front. The camera starts at the left front.
 export function App() {
   return (
-    <Canvas camera={{ position: [0, 0, 4], fov: 50 }}>
-      <ambientLight intensity={0.6} />
-      <pointLight position={[4, 4, 4]} intensity={40} />
-      <mesh scale={[1.25, 1, 1.45]}>
-        <sphereGeometry args={[1, 48, 48]} />
-        <meshStandardMaterial color="#8fa6ff" transparent opacity={0.18} wireframe />
-      </mesh>
-      <OrbitControls enablePan={false} />
+    <Canvas camera={{ position: [-2.2, 0.7, -2.0], fov: 42 }} gl={{ antialias: true }}>
+      <color attach="background" args={["#05060b"]} />
+      <Suspense fallback={null}>
+        <Brain />
+      </Suspense>
+      <OrbitControls enablePan={false} minDistance={1.6} maxDistance={6} autoRotate autoRotateSpeed={0.6} />
     </Canvas>
   );
 }

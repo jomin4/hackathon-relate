@@ -8,3 +8,8 @@
 
 # The Relate store is binary. Never diff, merge, or convert line endings.
 *.rl binary
+
+# 3D models and images are binary.
+*.glb binary
+*.jpg binary
+*.png binary

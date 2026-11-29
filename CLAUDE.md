@@ -124,7 +124,7 @@ relate --version
 - [x] 화면 뼈대 동작 확인 (2026-11-29): `npm run web`으로 three.js 장면이 브라우저에 그려짐.
 - [x] Blender 5.3.0과 MCP 애드온 설치, 프로젝트 `.mcp.json`에 연결 설정 (2026-11-29). 13절 참고.
 - [x] Blender 도구 동작 확인 (2026-11-29): 앱 재시작 후 세션에서 Blender 5.3.0에 연결되어 코드 실행과 장면 조회가 된다.
-- [ ] 뇌 모델 `web/public/brain.glb` 제작
+- [x] 뇌 모델 `web/public/brain.glb` 제작 (2026-11-29): 약 13만 6천 삼각형, 955 KB. 화면에서 반투명으로 그려지는 것 확인. 14절 참고.
 - [ ] Relate CLI를 npm 패키지와 같은 버전으로 올리기 (CLI 1.2.0, npm 1.4.0. 설치 스크립트 재실행)
 
 ## 8. 아이디어 후보 (검토 기록)
@@ -448,3 +448,15 @@ web/public/brain.glb 뇌 모델
 - 반투명 껍질: `transparent`, `depthWrite: false`, 양면 그리기. 가장자리가 밝은 프레넬 효과는 직접 구현한다.
 - 압축: glTF Transform의 meshopt 또는 Draco.
 - 참고 구현: three-brain-js, SurfView.js (둘 다 three.js 기반 뇌 표면 뷰어).
+
+### 제작 결과 (2026-11-29)
+
+- 결과물: `web/public/brain.glb` (955 KB, 약 136,000 삼각형, meshopt 압축). 라이선스와 변경 내용은 `web/public/brain.LICENSE.md`.
+- 빌드 스크립트: `scripts/build_brain.py`. Blender를 화면 없이 실행해 원본에서 다시 만든다. 명령은 `brain.LICENSE.md`의 Rebuild 절에 있다.
+- 메시 19개: 엽 7종(`frontal`, `parietal`, `temporal`, `occipital`, `cingulate`, `insula`, `medial`)이 좌우(`_L`, `_R`)로, 그리고 `hippocampus_L/R`, `cerebellum_L/R`, `brainstem`.
+- 좌표: +Y가 위, -Z가 뇌의 앞, +X가 오른쪽 반구. 1 단위는 100 mm (뇌 길이 약 1.7).
+- 계획과 달라진 점: 영역별 파일(`pial_DK`)만 합치면 영역 사이에 틈이 생긴다 (경계 모서리 약 2만 6천 개). 그래서 틈 없는 반구 전체 메시(`pial_Full`, 6.6 MB)를 추가로 내려받아 형태로 쓰고, 영역 파일은 꼭짓점에 영역 이름을 입히는 데만 썼다. 꼭짓점 좌표가 정확히 일치한다.
+- 면 수 줄이기는 반구 전체에 먼저 적용하고 그 뒤에 엽으로 나눴다. 순서를 바꾸면 엽 경계가 벌어진다.
+- 안쪽 구조 묶음에는 해마, 소뇌, 뇌간이 모두 들어 있었다. 소뇌는 주름이 없는 매끈한 덩어리다.
+- 화면: `web/src/Brain.tsx`. 가장자리가 밝은 반투명 껍질 셰이더(가산 혼합)를 쓴다. 해마만 불투명하다. 미리보기 그림은 `docs/brain-preview.jpg`.
+- 원본 묶음은 저장소에 넣지 않는다. 임시 폴더에 받아 썼다.

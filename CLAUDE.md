@@ -122,7 +122,8 @@ relate --version
 - [x] Node 프로젝트 뼈대와 패키지 설치 (2026-11-29). 13절 참고.
 - [x] MCP SDK 동작 확인 (2026-11-29): `npm run smoke`가 서버를 띄워 도구 목록 조회와 호출까지 통과.
 - [x] 화면 뼈대 동작 확인 (2026-11-29): `npm run web`으로 three.js 장면이 브라우저에 그려짐.
-- [ ] 3D 모델링 도구 연결: Blender + MCP for Blender. Blender가 아직 설치되어 있지 않다. 13절 참고.
+- [x] Blender 5.3.0과 MCP 애드온 설치, 프로젝트 `.mcp.json`에 연결 설정 (2026-11-29). 13절 참고.
+- [ ] Claude 앱 재시작 후 Blender 도구가 세션에서 동작하는지 확인
 - [ ] 뇌 모델 `web/public/brain.glb` 제작
 - [ ] Relate CLI를 npm 패키지와 같은 버전으로 올리기 (CLI 1.2.0, npm 1.4.0. 설치 스크립트 재실행)
 
@@ -372,9 +373,14 @@ web/public/brain.glb 뇌 모델
 
 - 도구: Blender와 `mcp-for-blender` (저장소 `ahujasid/blender-mcp`, 제3자 제작, GPL-3.0). Claude Code가 Blender를 조작해 모델을 만들고 glTF로 내보낸다.
 - 이 도구는 모델 제작에만 쓴다. 저장소에는 결과물인 `web/public/brain.glb`만 넣는다. 제출물의 "Tools used"에 적는다.
-- 설치 순서 (README 기준, 2026-11-29 확인):
-  1. Blender 설치: `winget install --id BlenderFoundation.Blender -e`
-  2. 연결 설정과 애드온 설치: `uvx mcp-for-blender setup` (uv 0.13.7은 이미 설치되어 있다). Claude 설정 파일에 `blender` 항목을 추가하고 백업을 남긴다.
-  3. Claude 앱을 완전히 종료했다가 다시 연다 (Windows는 시스템 트레이에서 종료).
-  4. Blender를 연다. 애드온이 서버를 시작한다.
+- 2026-11-29에 한 것:
+  1. Blender 5.3.0 설치 (`winget install --id BlenderFoundation.Blender -e`). 위치: `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`
+  2. 애드온 설치: `uvx mcp-for-blender install-addon --addons-dir "%APPDATA%\Blender Foundation\Blender\5.3\scripts\addons"` (파일 `blender_mcp.py`)
+  3. 애드온 켜기: Blender를 화면 없이 실행해 `blender_mcp`를 켜고 설정을 저장했다.
+  4. 연결 설정: 프로젝트의 `.mcp.json`에 `blender` 항목 (`uvx mcp-for-blender`). 이 파일은 개발용이라 `.gitignore`에 넣었다.
+- 자동 설정(`uvx mcp-for-blender setup`)은 쓰지 않았다. Claude Code를 찾지 못하고 Claude Desktop과 VS Code의 설정 파일을 바꾸려 했기 때문이다.
+- 남은 것 (사용자가 직접):
+  1. Claude 앱을 시스템 트레이에서 완전히 종료했다가 다시 연다. 이 프로젝트를 열 때 `blender` MCP 서버 사용을 승인한다.
+  2. Blender를 연다. 3D 뷰 옆 패널(N 키)의 MCP 탭에서 서버가 켜졌는지 본다. 꺼져 있으면 시작 버튼을 누른다.
+- 아직 확인하지 못한 것: Claude Code 세션에서 Blender 도구가 실제로 보이고 동작하는지.
 - 내보내기 형식은 glTF 바이너리(`.glb`). 영역별로 메시를 나누거나 이름을 붙여 둔다.

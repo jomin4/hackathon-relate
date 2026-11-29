@@ -10,7 +10,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [resolve(root, "node_modules", "tsx", "dist", "cli.mjs"), resolve(root, "src", "server", "index.ts")],
-  env: { ...(process.env as Record<string, string>), ENGRAM_DB: ":memory:" },
+  env: { ...(process.env as Record<string, string>), ENGRAM_DB: ":memory:", ENGRAM_PORT: "0" },
 });
 
 const client = new Client({ name: "engram-smoke", version: "0.1.0" });

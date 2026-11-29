@@ -6,5 +6,9 @@ import { defineConfig } from "vite";
 export default defineConfig({
   root: dirname(fileURLToPath(import.meta.url)),
   plugins: [react()],
-  server: { port: 5173 },
+  server: {
+    port: 5173,
+    // The Engram server (npm run view, or npm run mcp) serves the brain state.
+    proxy: { "/api": "http://127.0.0.1:4319" },
+  },
 });

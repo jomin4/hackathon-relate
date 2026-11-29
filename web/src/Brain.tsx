@@ -16,16 +16,18 @@ const NEUTRAL = "#7d8bb0";
  * A see-through shell: faint where the surface faces the camera, bright at grazing angles.
  * The folds stay readable and the inside stays visible.
  */
-function shellMaterial(color: string, strength: number) {
+function shellMaterial(color: string, strength: number, flat: boolean) {
   return new THREE.ShaderMaterial({
-    uniforms: { uColor: { value: new THREE.Color(color) }, uStrength: { value: strength } },
+    uniforms: { uColor: { value: new THREE.Color(color) }, uStrength: { value: strength }, uFlat: { value: flat ? 1 : 0 } },
     vertexShader: /* glsl */ `
+      uniform float uFlat;
       varying vec3 vNormal;
       varying vec3 vView;
       void main() {
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         vNormal = normalize(normalMatrix * normal);
-        vView = normalize(-mv.xyz);
+        // Under an orthographic camera every ray is parallel: the view direction is the camera axis.
+        vView = uFlat > 0.5 ? vec3(0.0, 0.0, 1.0) : normalize(-mv.xyz);
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: /* glsl */ `
@@ -45,25 +47,38 @@ function shellMaterial(color: string, strength: number) {
   });
 }
 
-export function Brain({ state, focus }: { state: BrainState | null; focus: Focus }) {
-  const { scene } = useGLTF(BRAIN_URL);
+/**
+ * A copy of the brain model dressed in shell materials. Geometry is shared between copies.
+ * `flat` is for an orthographic camera (the hub gallery).
+ */
+export function dressBrain(scene: THREE.Object3D, flat = false) {
+  const materials = new Map<string, THREE.ShaderMaterial>();
+  const material = (color: string, strength: number) => {
+    const key = `${color}/${strength}`;
+    if (!materials.has(key)) materials.set(key, shellMaterial(color, strength, flat));
+    return materials.get(key)!;
+  };
+  const root = scene.clone(true);
+  root.traverse((node) => {
+    if (!(node instanceof THREE.Mesh)) return;
+    const part = node.name.split("_")[0];
+    if (part === "hippocampus") {
+      node.material = material("#ffe066", 1.6);
+    } else {
+      const fieldColor = LOBE_COLOR[part];
+      node.material = material(fieldColor ?? NEUTRAL, fieldColor ? 0.75 : 0.35);
+    }
+    node.renderOrder = 1;
+    node.raycast = () => null; // only concepts react to the pointer
+  });
+  return root;
+}
 
-  const brain = useMemo(() => {
-    const root = scene.clone(true);
-    root.traverse((node) => {
-      if (!(node instanceof THREE.Mesh)) return;
-      const part = node.name.split("_")[0];
-      if (part === "hippocampus") {
-        node.material = shellMaterial("#ffe066", 1.6);
-      } else {
-        const fieldColor = LOBE_COLOR[part];
-        node.material = shellMaterial(fieldColor ?? NEUTRAL, fieldColor ? 0.75 : 0.35);
-      }
-      node.renderOrder = 1;
-      node.raycast = () => null; // only concepts react to the pointer
-    });
-    return root;
-  }, [scene]);
+export const useBrainModel = () => useGLTF(BRAIN_URL).scene;
+
+export function Brain({ state, focus }: { state: BrainState | null; focus: Focus }) {
+  const scene = useBrainModel();
+  const brain = useMemo(() => dressBrain(scene), [scene]);
 
   return (
     <group>

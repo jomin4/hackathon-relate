@@ -14,6 +14,7 @@
     "view": "tsx src/server/index.ts --view",
     "seed": "tsx src/seed/load.ts",
     "replay": "tsx scripts/replay.ts",
+    "hub:samples": "tsx scripts/hub-samples.ts",
     "test": "tsx --test src/memory/engine.test.ts",
     "web": "vite --config web/vite.config.ts",
     "build:web": "vite build --config web/vite.config.ts",

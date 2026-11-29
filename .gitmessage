@@ -1,0 +1,14 @@
+
+# <type>(<scope>): <subject>
+#
+# type:    feat | fix | docs | refactor | test | perf | build | ci | chore
+# scope:   optional, lowercase (graph, ingest, query, cli, mcp, data, readme)
+# subject: imperative, lowercase start, no trailing period, max 72 chars
+#
+# Body (optional): what changed and why, wrapped at 72 chars.
+# Footer (optional): BREAKING CHANGE: ..., Co-Authored-By: ...
+#
+# Examples:
+#   feat(ingest): load lockfile packages into the graph
+#   fix(query): return shortest exposure path first
+#   chore(data): rebuild the persistent store

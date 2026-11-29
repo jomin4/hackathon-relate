@@ -1,0 +1,10 @@
+# Normalize line endings: LF in the repository on every platform.
+* text=auto eol=lf
+
+# Windows scripts keep CRLF.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# The Relate store is binary. Never diff, merge, or convert line endings.
+*.rl binary

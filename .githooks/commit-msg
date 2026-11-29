@@ -1,0 +1,24 @@
+#!/bin/sh
+# Checks the first line of a commit message against Conventional Commits.
+# Enable once per clone: git config core.hooksPath .githooks
+
+subject=$(grep -v '^#' "$1" | head -n 1)
+
+case "$subject" in
+  "Merge "* | "Revert "* | "fixup! "* | "squash! "*) exit 0 ;;
+esac
+
+pattern='^(feat|fix|docs|refactor|test|perf|build|ci|chore)(\([a-z0-9-]+\))?!?: [^ ].*[^.]$'
+
+if ! printf '%s\n' "$subject" | grep -Eq "$pattern"; then
+  echo "commit-msg: subject does not follow Conventional Commits." >&2
+  echo "  got:      $subject" >&2
+  echo "  expected: <type>(<scope>): <subject>   (no trailing period)" >&2
+  echo "  types:    feat fix docs refactor test perf build ci chore" >&2
+  exit 1
+fi
+
+if [ "${#subject}" -gt 72 ]; then
+  echo "commit-msg: subject is ${#subject} characters, the limit is 72." >&2
+  exit 1
+fi

@@ -2,7 +2,7 @@ import { OrbitControls } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
 import { Suspense } from "react";
 import { Brain } from "./Brain";
-import { REGIONS, readFocus, useBrainState } from "./brainData";
+import { inArea, readFocus, useBrainState } from "./brainData";
 import { follow } from "./hub/hubData";
 
 const focus = readFocus();
@@ -13,7 +13,8 @@ export function App() {
   const learned = state?.nodes.filter((node) => node.stability !== null).length ?? 0;
   const connections = state?.edges.filter((edge) => edge.kind === "ASSOCIATED") ?? [];
   const focusNode = focus.concept ? state?.nodes.find((node) => node.id === focus.concept) : undefined;
-  const focused = focusNode?.name ?? (focus.region && REGIONS[focus.region] ? focus.region : undefined);
+  const areaNode = focus.area ? state?.nodes.find((node) => inArea(node, focus.area!)) : undefined;
+  const focused = focusNode?.name ?? (areaNode ? (areaNode.domain.toLowerCase() === focus.area!.toLowerCase() ? areaNode.domain : areaNode.topic) : undefined);
 
   return (
     <>
@@ -36,10 +37,14 @@ export function App() {
           <p>{error ? "Waiting for the Engram server. Run: npm run view" : "Loading…"}</p>
         )}
         <ul>
-          {Object.entries(REGIONS).map(([name, region]) => (
-            <li key={name}>
-              <i style={{ background: region.color }} />
-              {name} <small>{region.lobe} lobe</small>
+          {state?.domains.map((domain) => (
+            <li key={domain.name} title={domain.topics.join(", ")}>
+              <i style={{ background: domain.color }} />
+              {domain.name}{" "}
+              <small>
+                {domain.lobe} · {state.nodes.filter((node) => node.domain === domain.name && node.stability !== null).length} of{" "}
+                {state.nodes.filter((node) => node.domain === domain.name).length}
+              </small>
             </li>
           ))}
         </ul>
@@ -57,6 +62,11 @@ export function App() {
             )}
             <br />
             <a href="/">Show the whole brain</a>
+          </p>
+        )}
+        {state && state.nodes.length === 0 && (
+          <p className="key">
+            This brain is empty. Ask your agent to record what you learn, or load a study path: <code>npm run seed -- backend</code>
           </p>
         )}
         <p className="key">

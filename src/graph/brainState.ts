@@ -1,11 +1,15 @@
 import type { Connection } from "@relate/relate";
+import { type Domain, listDomains } from "./areas.js";
 import { recallExpr, recallParams } from "./recall.js";
 
 export type BrainNode = {
   id: string;
   name: string;
   summary: string;
-  region: string;
+  /** The broad field; it owns a lobe of the brain. */
+  domain: string;
+  /** The cluster inside that lobe. */
+  topic: string;
   state: string;
   stability: number | null;
   reps: number;
@@ -23,7 +27,7 @@ export type BrainEdge = {
   fused: boolean;
 };
 
-export type BrainState = { at: string; nodes: BrainNode[]; edges: BrainEdge[] };
+export type BrainState = { at: string; domains: Domain[]; nodes: BrainNode[]; edges: BrainEdge[] };
 
 const num = (value: unknown) => (typeof value === "bigint" ? Number(value) : (value as number));
 
@@ -33,8 +37,8 @@ const num = (value: unknown) => (typeof value === "bigint" ? Number(value) : (va
  */
 export function readBrainState(conn: Connection, at: Date = new Date()): BrainState {
   const nodes = conn.query(
-    `MATCH (c:Concept)-[:IN_REGION]->(r:Region)
-     RETURN c.id AS id, c.name AS name, c.summary AS summary, r.name AS region,
+    `MATCH (c:Concept)-[:IN_TOPIC]->(t:Topic)-[:IN_DOMAIN]->(d:Domain)
+     RETURN c.id AS id, c.name AS name, c.summary AS summary, d.name AS domain, t.name AS topic,
             c.state AS state, c.stability AS stability, coalesce(c.reps, 0) AS reps,
             toString(c.lastReviewedAt) AS lastReviewedAt,
             ${recallExpr("c")} AS retrievability
@@ -52,5 +56,5 @@ export function readBrainState(conn: Connection, at: Date = new Date()): BrainSt
      RETURN a.id AS source, b.id AS target, s.strength AS strength, s.fusedAt IS NOT NULL AS fused`,
   ).rows.map((row) => ({ ...row, kind: "ASSOCIATED" }) as BrainEdge);
 
-  return { at: at.toISOString(), nodes, edges: [...requires, ...associated] };
+  return { at: at.toISOString(), domains: listDomains(conn), nodes, edges: [...requires, ...associated] };
 }

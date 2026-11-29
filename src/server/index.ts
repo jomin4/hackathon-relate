@@ -3,17 +3,19 @@
 //   npm run view   the view API over HTTP only (no agent needed)
 //   npm run view -- data/other.rl --open   view another brain file and open the browser
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { copyFileSync, existsSync, renameSync, rmSync, statSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { readBrainState } from "../graph/brainState.js";
 import { DEFAULT_STORE, openStore, resolveStore } from "../graph/db.js";
 import { DUE_BELOW } from "../graph/recall.js";
-import { ensureSchema } from "../graph/schema.js";
+import { SCHEMA_VERSION, ensureSchema, storedVersion } from "../graph/schema.js";
 import { findGap, logExposure, newContext, nextQuestion, recordAnswer } from "../memory/engine.js";
 import type { Grade } from "../memory/fsrs.js";
-import { isEmpty, loadCurriculum } from "../seed/curriculum.js";
+import { recallContext, remember, reorganize, summarizeSession } from "../memory/knowledge.js";
+import { addCurriculum } from "../seed/curriculum.js";
+import { PACKS } from "../seed/packs.js";
 import { startHttp, viewIsBuilt } from "./http.js";
 
 const viewOnly = process.argv.includes("--view");
@@ -26,9 +28,32 @@ if (requested && !existsSync(resolveStore(requested))) {
   process.exit(1);
 }
 
-const { db, conn, path } = openStore(requested ?? process.env.ENGRAM_DB ?? DEFAULT_STORE);
+// An open store cannot be copied (the file is locked), so a copy is taken before opening.
+// It is kept only if the store turns out to need a migration.
+const target = resolveStore(requested ?? process.env.ENGRAM_DB ?? DEFAULT_STORE);
+let safetyCopy: string | null = null;
+if (target !== ":memory:" && existsSync(target) && statSync(target).isFile()) {
+  try {
+    copyFileSync(target, `${target}.opening.tmp`);
+    safetyCopy = `${target}.opening.tmp`;
+  } catch (error) {
+    console.error(`engram: no safety copy of the store (${(error as Error).message})`);
+  }
+}
+
+const { db, conn, path } = openStore(target);
+if (safetyCopy) {
+  const version = storedVersion(conn);
+  const backup = `${path}.v${version}.bak`;
+  if (version < SCHEMA_VERSION && !existsSync(backup)) {
+    renameSync(safetyCopy, backup);
+    console.error(`engram: store is from schema ${version}; a copy is kept at ${backup}`);
+  } else {
+    rmSync(safetyCopy, { force: true });
+  }
+}
 ensureSchema(conn);
-if (isEmpty(conn)) loadCurriculum(conn); // a new store starts with the backend curriculum, all unlearned
+// A new store is an empty brain. Concepts arrive through remember, log_exposure or add_curriculum.
 
 const shutdown = () => {
   db.checkpoint();
@@ -67,18 +92,31 @@ if (viewOnly && port !== null) {
 
 if (!viewOnly) {
   const server = new McpServer(
-    { name: "engram", version: "0.1.0" },
+    { name: "engram", version: "0.2.0" },
     {
       instructions: [
-        "Engram is the developer's memory of backend concepts, kept as a graph and shown as a 3D brain.",
-        "It models what the person remembers, not what you remember.",
-        "- Start of a session: call brain_state to see what they know and what is fading.",
-        "- Right after you explain a backend concept to them: call log_exposure.",
-        "- When they want to practise, or at a natural pause: call next_question, ask the question it describes, wait for their answer, then call record_answer with an honest grade.",
+        "Engram is the developer's own memory of what they learn with you, kept as a graph in Relate and shown as a 3D brain.",
+        "It models what the PERSON remembers, not what you remember. It covers any field: programming, AI, design, a language, anything.",
+        "You decide the content (concept names, one-sentence definitions, what requires what, which field). The server decides the storage. You never write queries or set memory values.",
+        "",
+        "When to call what:",
+        "- They ask you to record, save or note what they learned: call remember with the concepts of the conversation.",
+        "- They ask to wrap up or summarize the session: call summarize_session, tell them the result, then call it again with your summary to save it.",
+        "- Before you explain something or start a task in their project: call recall_context with the task. Build on what they know, remind them of what is shaky, reuse the notes they left.",
+        "- Start of a session: call brain_state to see the fields and what is fading.",
+        "- Right after you explain one concept in passing: call log_exposure.",
+        "- They want to practise, or at a natural pause: call next_question, ask the question it describes, wait for their answer, then call record_answer with an honest grade.",
         "- After a wrong answer: call find_gap and go back to the weakest prerequisite it names.",
-        "- When they ask to see their brain: call open_brain. It opens the 3D view in their browser.",
-        "Reading an explanation does not strengthen memory. Only recalling does, so ask before you tell.",
-        "Tell the developer what changed in their brain after record_answer: credited prerequisites and fused connections.",
+        "- They ask to see their brain: call open_brain.",
+        "- They ask to tidy up, or remember reports possible duplicates: call reorganize.",
+        "- They want a ready-made path to study: call add_curriculum.",
+        "",
+        "Rules:",
+        "- Before remember, look at brain_state: reuse an existing domain and topic when one fits. A domain is a broad field and owns a lobe of the brain; there is room for eight.",
+        "- Reading an explanation does not strengthen memory. Only recalling does, so ask before you tell.",
+        "- Pass project (the repository or folder name) to remember and recall_context when you work in a codebase, so knowledge is linked to where it was used.",
+        "- Record only what was actually discussed. Do not pad the brain with concepts the developer did not meet.",
+        "- After record_answer, tell the developer what changed: credited prerequisites and fused connections.",
       ].join("\n"),
     },
   );
@@ -89,28 +127,27 @@ if (!viewOnly) {
     db.checkpoint();
     return { content: [{ type: "text" as const, text: JSON.stringify(value) }] };
   };
+  const AREA = "A domain or topic name from brain_state, e.g. Backend or Retrieval.";
 
   server.registerTool(
     "brain_state",
     {
       title: "Brain state",
       description:
-        "Read what the developer knows. Without arguments: totals, a count per region, and the learned concepts " +
-        "that are fading (probability of recall below 90%), weakest first. With region: every concept in that " +
-        "region with its id, state and probability of recall (0 to 1). Read-only. Call it at the start of a session " +
-        "and before explaining something, to match the explanation to what they already know. Concept ids from " +
-        "here are what the other tools take.",
-      inputSchema: {
-        region: z.string().optional().describe("List every concept in one region: Database, Network, Concurrency or Architecture."),
-      },
+        "Read what the developer knows. Without arguments: totals, every domain with its lobe, topics and counts, and " +
+        "the learned concepts that are fading (probability of recall below 90%), weakest first. With area: every " +
+        "concept in that domain or topic with its id, state and probability of recall (0 to 1). Read-only. Call it at " +
+        "the start of a session, and before remember to reuse existing domains and topics.",
+      inputSchema: { area: z.string().optional().describe(AREA) },
     },
-    async ({ region }) => {
+    async ({ area }) => {
       const state = readBrainState(conn);
       const concepts = state.nodes
         .map((node) => ({
           id: node.id,
           name: node.name,
-          region: node.region,
+          domain: node.domain,
+          topic: node.topic,
           state: node.state,
           recall: Number(node.retrievability.toFixed(2)),
         }))
@@ -118,30 +155,141 @@ if (!viewOnly) {
       const connections = state.edges.filter((edge) => edge.kind === "ASSOCIATED");
       const learned = concepts.filter((concept) => concept.state === "learning" || concept.state === "consolidated");
       const fading = learned.filter((concept) => concept.recall < DUE_BELOW);
-      const regions = [...new Set(concepts.map((concept) => concept.region))].sort();
-      if (region && !regions.includes(region)) return reply({ ok: false, error: `Unknown region "${region}".`, regions });
+      const wanted = area?.trim().toLowerCase();
+      const inArea = (concept: (typeof concepts)[number]) => concept.domain.toLowerCase() === wanted || concept.topic.toLowerCase() === wanted;
+      if (wanted && !concepts.some(inArea)) {
+        return reply({ ok: false, error: `No domain or topic named "${area}".`, domains: state.domains.map((domain) => ({ name: domain.name, topics: domain.topics })) });
+      }
       return reply({
         at: state.at,
         concepts: concepts.length,
         learned: learned.length,
         connections: connections.length,
         fused: connections.filter((edge) => edge.fused).length,
-        states: "new = never met, exposed = explained but never recalled, learning, consolidated = stable for 3+ weeks",
-        regions: regions.map((name) => ({
-          name,
-          concepts: concepts.filter((concept) => concept.region === name).length,
-          learned: learned.filter((concept) => concept.region === name).length,
-          fading: fading.filter((concept) => concept.region === name).length,
+        states: "new = never met, exposed = recorded or explained but never recalled, learning, consolidated = stable for 3+ weeks",
+        domains: state.domains.map((domain) => ({
+          name: domain.name,
+          lobe: domain.lobe,
+          topics: domain.topics,
+          concepts: concepts.filter((concept) => concept.domain === domain.name).length,
+          learned: learned.filter((concept) => concept.domain === domain.name).length,
+          fading: fading.filter((concept) => concept.domain === domain.name).length,
         })),
-        ...(region
-          ? { list: concepts.filter((concept) => concept.region === region) }
+        ...(wanted
+          ? { list: concepts.filter(inArea) }
           : {
               fading: fading.slice(0, 10),
               fadingTotal: fading.length,
-              note: "Pass region to list every concept in it with its id.",
+              note:
+                concepts.length === 0
+                  ? "The brain is empty. Record what the developer learns with remember, or load a path with add_curriculum."
+                  : "Pass area to list every concept of a domain or topic with its id.",
             }),
       });
     },
+  );
+
+  server.registerTool(
+    "remember",
+    {
+      title: "Record what was learned",
+      description:
+        "Call when the developer asks you to record, save or note what they learned. Pass the concepts of the " +
+        "conversation: each with a short name and a one-sentence definition in your own words, and requires for the " +
+        "concepts it builds on (names from this call or already in the brain). The server stores them as graph nodes " +
+        "in the lobe of the domain, reuses concepts that already exist, and links the note and the project. New " +
+        "concepts appear as faint nodes: they become memory only through next_question and record_answer. " +
+        "Check brain_state first and reuse an existing domain and topic when one fits.",
+      inputSchema: {
+        domain: z.string().describe("The broad field, e.g. Backend, AI, Frontend, Statistics. Reuse an existing one when it fits."),
+        topic: z.string().optional().describe("A group inside the domain, e.g. Retrieval. Reuse an existing one when it fits."),
+        concepts: z
+          .array(
+            z.object({
+              name: z.string().describe("Short canonical name, e.g. 'Vector search'."),
+              summary: z.string().describe("One sentence that defines it."),
+              requires: z.array(z.string()).optional().describe("Names or ids of the concepts it builds on."),
+            }),
+          )
+          .min(1)
+          .max(20),
+        note: z.string().optional().describe("What the developer wants kept in their own context: the decision, the example, where it came up."),
+        project: z.string().optional().describe("Repository or folder name the developer is working in."),
+      },
+    },
+    async (input) => reply(remember(ctx, input)),
+  );
+
+  server.registerTool(
+    "recall_context",
+    {
+      title: "What do they know about this?",
+      description:
+        "Call before you explain something or start a task. Searches the developer's concepts and notes for the " +
+        "task, then follows the graph from each match: weak prerequisites underneath, concepts strongly linked to " +
+        "it, notes they left, and projects where it came up. Returns each concept with a level (solid, shaky, heard, " +
+        "unknown) and guidance on how to pitch your explanation. Read-only.",
+      inputSchema: {
+        task: z.string().describe("What the developer is about to do or asked about, in a sentence or a few keywords."),
+        project: z.string().optional().describe("Repository or folder name the developer is working in."),
+        limit: z.number().int().min(1).max(15).optional().describe("How many concepts to return. Default 8."),
+      },
+    },
+    async (input) => reply(recallContext(ctx, input)),
+  );
+
+  server.registerTool(
+    "summarize_session",
+    {
+      title: "Summarize this session",
+      description:
+        "Call when the developer asks to wrap up or summarize. Returns what happened in this session: concepts " +
+        "recorded or explained, answers and grades, prerequisites that got credit, connections that fused. Pass " +
+        "summary to also save your written summary as a note on every concept of the session.",
+      inputSchema: {
+        summary: z.string().optional().describe("Your summary for the developer, a few sentences. Saved as a note."),
+        project: z.string().optional().describe("Repository or folder name the developer is working in."),
+      },
+    },
+    async (input) => reply(summarizeSession(ctx, input)),
+  );
+
+  server.registerTool(
+    "reorganize",
+    {
+      title: "Tidy the brain",
+      description:
+        "Call when the developer asks to tidy up, or when remember reported a possible duplicate and you are sure. " +
+        "Each change is one of: move a concept to another domain or topic; rename a concept or rewrite its summary; " +
+        "merge a duplicate into the concept that should stay (history and the stronger memory are kept). All changes " +
+        "of a call succeed together or none do. Empty topics and domains are removed, which frees their lobe.",
+      inputSchema: {
+        changes: z
+          .array(
+            z.discriminatedUnion("op", [
+              z.object({ op: z.literal("move"), concept: z.string(), domain: z.string(), topic: z.string().optional() }),
+              z.object({ op: z.literal("rename"), concept: z.string(), name: z.string().optional(), summary: z.string().optional() }),
+              z.object({ op: z.literal("merge"), from: z.string().describe("The duplicate, removed."), into: z.string().describe("The concept that stays.") }),
+            ]),
+          )
+          .min(1)
+          .max(30),
+      },
+    },
+    async (input) => reply(reorganize(ctx, input)),
+  );
+
+  server.registerTool(
+    "add_curriculum",
+    {
+      title: "Load a study path",
+      description:
+        `Call when the developer wants a ready-made path to study. Adds a set of unlearned concepts with their ` +
+        `prerequisites as one domain, so next_question can teach them in order. Available: ${Object.keys(PACKS).join(", ")}. ` +
+        "Concepts already in the brain keep their memory.",
+      inputSchema: { pack: z.string().describe(`One of: ${Object.keys(PACKS).join(", ")}.`) },
+    },
+    async ({ pack }) => reply(addCurriculum(conn, pack)),
   );
 
   server.registerTool(
@@ -151,29 +299,33 @@ if (!viewOnly) {
       description:
         "Show the developer their brain: opens the 3D view in their default browser and returns its URL. Call it " +
         "when they ask to see or look at their brain, or to show where a concept sits. Pass concept to turn the " +
-        "view to that concept and highlight it, or region to highlight a whole region. Changes nothing in memory. " +
+        "view to that concept and highlight it, or area to highlight a domain or topic. Changes nothing in memory. " +
         "If the browser did not open, give the developer the URL.",
       inputSchema: {
         concept: z.string().optional().describe("Concept id or name to turn to and highlight."),
-        region: z.string().optional().describe("Region to highlight: Database, Network, Concurrency or Architecture."),
+        area: z.string().optional().describe(AREA),
       },
     },
-    async ({ concept, region }) => {
+    async ({ concept, area }) => {
       if (port === null) {
         return reply({ ok: false, error: "The view server is not running: no free port. Close other Engram servers and reconnect." });
       }
       const state = readBrainState(conn);
       const url = new URL(`http://localhost:${port}/`);
-      let focus: { id: string; name: string } | undefined;
+      let focus: unknown = null;
       if (concept) {
         const key = concept.trim().toLowerCase();
         const node = state.nodes.find((n) => n.id === key || n.name.toLowerCase() === key);
         if (!node) return reply({ ok: false, error: `Unknown concept "${concept}". Use an id from brain_state.` });
         focus = { id: node.id, name: node.name };
         url.searchParams.set("focus", node.id);
-      } else if (region) {
-        if (!state.nodes.some((n) => n.region === region)) return reply({ ok: false, error: `Unknown region "${region}".` });
-        url.searchParams.set("region", region);
+      } else if (area) {
+        const key = area.trim().toLowerCase();
+        const node = state.nodes.find((n) => n.domain.toLowerCase() === key || n.topic.toLowerCase() === key);
+        if (!node) return reply({ ok: false, error: `No domain or topic named "${area}".` });
+        const name = node.domain.toLowerCase() === key ? node.domain : node.topic;
+        focus = { area: name };
+        url.searchParams.set("area", name);
       }
       const built = viewIsBuilt();
       const opened = built && openBrowser(url.href);
@@ -182,7 +334,7 @@ if (!viewOnly) {
         ok: built,
         url: url.href,
         opened,
-        focus: focus ?? (region ? { region } : null),
+        focus,
         learned: state.nodes.filter((n) => n.stability !== null).length,
         concepts: state.nodes.length,
         connections: connections.length,
@@ -201,15 +353,17 @@ if (!viewOnly) {
     {
       title: "Log an explanation",
       description:
-        "Call right after you explained a backend concept to the developer. The concept appears in their brain as a " +
-        "faint node. This does not strengthen memory: only record_answer does. For a concept the brain already has, " +
-        "pass its id or name. For one it does not have, also pass region and summary to create it.",
+        "Call right after you explained one concept to the developer in passing. The concept appears in their brain " +
+        "as a faint node. This does not strengthen memory: only record_answer does. For a concept the brain already " +
+        "has, pass its id or name. For one it does not have, also pass domain and summary to create it. To record " +
+        "several concepts with a note, use remember instead.",
       inputSchema: {
         concept: z.string().describe("Concept id (from brain_state) or name."),
         context: z.string().optional().describe("One sentence on where it came up, e.g. the task being worked on."),
-        region: z.string().optional().describe("Only for a new concept: Database, Network, Concurrency or Architecture."),
+        domain: z.string().optional().describe("Only for a new concept: its broad field."),
+        topic: z.string().optional().describe("Only for a new concept: its group inside the domain."),
         summary: z.string().optional().describe("Only for a new concept: one sentence that defines it."),
-        requires: z.array(z.string()).optional().describe("Only for a new concept: ids of its prerequisites."),
+        requires: z.array(z.string()).optional().describe("Only for a new concept: ids or names of its prerequisites."),
       },
     },
     async (input) => reply(logExposure(ctx, input)),
@@ -221,12 +375,10 @@ if (!viewOnly) {
       title: "Next question",
       description:
         "Ask the graph what to quiz the developer on now. It picks a fading concept, preferring the one whose recall " +
-        "also refreshes the most fading prerequisites; then an explained-but-untested concept; then a new concept " +
-        "whose prerequisites are all learned. Returns the concept, the reason, and how to grade. You write the " +
+        "also refreshes the most fading prerequisites; then a recorded-but-untested concept; then a new concept " +
+        "whose prerequisites are all solid. Returns the concept, the reason, and how to grade. You write the " +
         "question yourself. Do not give the answer before the developer replies.",
-      inputSchema: {
-        region: z.string().optional().describe("Limit to one region: Database, Network, Concurrency or Architecture."),
-      },
+      inputSchema: { area: z.string().optional().describe(`Limit to one domain or topic. ${AREA}`) },
     },
     async (input) => reply(nextQuestion(ctx, input)),
   );
@@ -269,9 +421,9 @@ if (!viewOnly) {
     {
       title: "Find the gap",
       description:
-        "Call after a wrong answer. Walks the prerequisite edges below the concept and returns the weakest " +
-        "prerequisites, each with the path that leads to it. Go back to the first one before returning to the " +
-        "concept. Read-only.",
+        "Call after a wrong answer. Walks the prerequisite edges below the concept and returns the weak " +
+        "prerequisites (never learned, fading, or fragile), each with the path that leads to it. Go back to the " +
+        "first one before returning to the concept. Read-only.",
       inputSchema: { concept: z.string().describe("Concept id or name the developer got wrong.") },
     },
     async (input) => reply(findGap(ctx, input)),
@@ -281,18 +433,38 @@ if (!viewOnly) {
   const prompt = (text: string) => ({ messages: [{ role: "user" as const, content: { type: "text" as const, text } }] });
 
   server.registerPrompt(
+    "remember",
+    {
+      title: "Record what I learned",
+      description: "Saves the concepts of this conversation into your brain.",
+      argsSchema: { focus: z.string().optional().describe("What to record, if not everything") },
+    },
+    ({ focus }) =>
+      prompt(
+        [
+          `Record what I learned in this conversation${focus ? ` about ${focus}` : ""} into Engram.`,
+          "1. Call brain_state to see my existing domains and topics.",
+          "2. Pick the concepts I actually met here. For each write a short name and a one-sentence definition, and list what it builds on.",
+          "3. Call remember once per domain, reusing an existing domain and topic when one fits. Put my decisions and examples in note.",
+          "4. Tell me in a few lines what was added, what was already there, and where it sits in my brain.",
+          "Do not quiz me now.",
+        ].join("\n"),
+      ),
+  );
+
+  server.registerPrompt(
     "quiz",
     {
       title: "Quiz me",
       description: "A short recall session: Engram picks what is fading, you answer, your brain updates.",
-      argsSchema: { region: z.string().optional().describe("Database, Network, Concurrency or Architecture") },
+      argsSchema: { area: z.string().optional().describe("A domain or topic to stay in") },
     },
-    ({ region }) =>
+    ({ area }) =>
       prompt(
         [
-          `Run a recall session with Engram${region ? ` on ${region}` : ""}. Five questions at most.`,
+          `Run a recall session with Engram${area ? ` on ${area}` : ""}. Five questions at most.`,
           "For each question:",
-          `1. Call next_question${region ? ` with region "${region}"` : ""}.`,
+          `1. Call next_question${area ? ` with area "${area}"` : ""}.`,
           "2. If the mode is introduce, explain the concept in three or four sentences, call log_exposure, then continue.",
           "3. Ask me ONE question that makes me recall the concept. Do not show the answer. Stop and wait for my reply.",
           "4. Grade my reply honestly from 1 to 4 and call record_answer. List in also_recalled the ids of other concepts I used correctly.",
@@ -313,7 +485,7 @@ if (!viewOnly) {
       prompt(
         [
           "Call brain_state and next_question, then tell me in a short summary:",
-          "- how many concepts I have learned and how many connections are fused,",
+          "- my domains, how many concepts I have learned and how many connections are fused,",
           "- the three concepts closest to being forgotten, with their recall percentage,",
           "- what Engram would ask next and why.",
           "Do not start a quiz. Do not call record_answer or log_exposure.",

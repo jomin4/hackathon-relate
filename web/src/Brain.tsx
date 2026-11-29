@@ -1,16 +1,10 @@
 import { useGLTF } from "@react-three/drei";
 import { useMemo } from "react";
 import * as THREE from "three";
-import { type BrainState, type Focus, REGIONS } from "./brainData";
+import { type BrainDomain, type BrainState, type Focus, NEUTRAL } from "./brainData";
 import { Concepts } from "./Concepts";
 
 const BRAIN_URL = "/brain.glb";
-
-/** Lobes that hold a field of study take that field's colour. The rest stay neutral. */
-const LOBE_COLOR: Record<string, string> = Object.fromEntries(
-  Object.values(REGIONS).map((region) => [region.lobe, region.color]),
-);
-const NEUTRAL = "#7d8bb0";
 
 /**
  * A see-through shell: faint where the surface faces the camera, bright at grazing angles.
@@ -49,9 +43,11 @@ function shellMaterial(color: string, strength: number, flat: boolean) {
 
 /**
  * A copy of the brain model dressed in shell materials. Geometry is shared between copies.
+ * A lobe that holds a domain takes that domain's colour; the rest stay neutral.
  * `flat` is for an orthographic camera (the hub gallery).
  */
-export function dressBrain(scene: THREE.Object3D, flat = false) {
+export function dressBrain(scene: THREE.Object3D, domains: BrainDomain[] = [], flat = false) {
+  const lobeColor = new Map(domains.map((domain) => [domain.lobe, domain.color]));
   const materials = new Map<string, THREE.ShaderMaterial>();
   const material = (color: string, strength: number) => {
     const key = `${color}/${strength}`;
@@ -65,7 +61,7 @@ export function dressBrain(scene: THREE.Object3D, flat = false) {
     if (part === "hippocampus") {
       node.material = material("#ffe066", 1.6);
     } else {
-      const fieldColor = LOBE_COLOR[part];
+      const fieldColor = lobeColor.get(part);
       node.material = material(fieldColor ?? NEUTRAL, fieldColor ? 0.75 : 0.35);
     }
     node.renderOrder = 1;
@@ -78,7 +74,10 @@ export const useBrainModel = () => useGLTF(BRAIN_URL).scene;
 
 export function Brain({ state, focus }: { state: BrainState | null; focus: Focus }) {
   const scene = useBrainModel();
-  const brain = useMemo(() => dressBrain(scene), [scene]);
+  // Dress the model again only when the set of domains changes, not on every poll.
+  const domainKey = JSON.stringify((state?.domains ?? []).map((domain) => [domain.lobe, domain.color]));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const brain = useMemo(() => dressBrain(scene, state?.domains ?? []), [scene, domainKey]);
 
   return (
     <group>

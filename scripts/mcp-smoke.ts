@@ -1,5 +1,5 @@
 // Starts the Engram MCP server on an in-memory store and drives one short session
-// through all six tools over stdio, the way a coding agent would.
+// through every tool over stdio, the way a coding agent would.
 // Run: npm run smoke
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,15 +32,43 @@ const check = (condition: unknown, message: string) => {
 
 const { tools } = await client.listTools();
 console.log("tools:", tools.map((tool) => tool.name).join(", "));
-check(tools.length === 6, "six tools are registered");
+check(tools.length === 11, "eleven tools are registered");
 
 const { prompts } = await client.listPrompts();
-check(prompts.map((p) => p.name).sort().join(",") === "brain,quiz,status", "three prompts are registered: brain, quiz, status");
+check(prompts.map((p) => p.name).sort().join(",") === "brain,quiz,remember,status", "four prompts are registered: brain, quiz, remember, status");
 
-const start = await call("brain_state");
-check(start.concepts > 50 && start.learned === 0, `a new store holds the curriculum, nothing learned (${start.concepts} concepts)`);
+const empty = await call("brain_state");
+check(empty.concepts === 0 && empty.domains.length === 0, "a new store is an empty brain");
 
-const first = await call("next_question", { region: "Network" });
+// The developer asks the agent to record what they learned.
+const recorded = await call("remember", {
+  domain: "AI",
+  topic: "Retrieval",
+  project: "docs-bot",
+  concepts: [
+    { name: "Embedding", summary: "A vector that places text so similar meanings are close." },
+    { name: "Vector search", summary: "Finding the stored embeddings nearest to a query.", requires: ["Embedding"] },
+  ],
+  note: "Chunks of 400 tokens with overlap worked best for the docs bot.",
+});
+check(
+  recorded.ok && recorded.created.length === 2 && recorded.domain.lobe === "frontal",
+  `remember stores two concepts in a new domain (${recorded.domain?.name} -> ${recorded.domain?.lobe} lobe)`,
+);
+
+const untested = await call("next_question", { area: "AI" });
+check(untested.mode === "first_test" && untested.concept.name === "Embedding", "next_question asks about the recorded concept that has no prerequisite");
+
+const context = await call("recall_context", { task: "tune vector search for the docs bot" });
+check(
+  context.ok && context.concepts.some((c: { name: string }) => c.name === "Vector search") && context.notes.length === 1,
+  "recall_context returns the concept and the note left on it",
+);
+
+const pack = await call("add_curriculum", { pack: "backend" });
+check(pack.ok && pack.added > 50 && pack.lobe === "temporal", `add_curriculum loads the backend path into the next lobe (${pack.added} concepts)`);
+
+const first = await call("next_question", { area: "Network" });
 check(first.mode === "introduce", `next_question introduces a concept with no prerequisites: ${first.concept.name}`);
 
 const exposed = await call("log_exposure", { concept: first.concept.id, context: "smoke test" });
@@ -56,14 +84,26 @@ check(http.connections.some((c: { id: string }) => c.id === "net-tcp"), "HTTP an
 const gap = await call("find_gap", { concept: "net-https" });
 check(gap.ok && gap.gaps[0]?.concept.id === "net-tls", `find_gap names the unlearned prerequisite: ${gap.gaps[0]?.path}`);
 
-const network = await call("brain_state", { region: "Network" });
-check(network.list.length > 5 && network.list.every((c: { region: string }) => c.region === "Network"), "brain_state lists one region on request");
+const moved = await call("reorganize", { changes: [{ op: "move", concept: "Embedding", domain: "AI", topic: "Foundations" }] });
+check(
+  moved.ok && moved.domains.find((d: { name: string }) => d.name === "AI").topics.includes("Foundations"),
+  "reorganize moves a concept to another topic",
+);
+
+const network = await call("brain_state", { area: "Network" });
+check(network.list.length > 5 && network.list.every((c: { topic: string }) => c.topic === "Network"), "brain_state lists one topic on request");
 
 const view = await call("open_brain", { concept: "net-http" });
 check(/^http:\/\/localhost:\d+\/\?focus=net-http$/.test(view.url) && view.opened === false, `open_brain returns the view URL: ${view.url}`);
 
+const summary = await call("summarize_session", { summary: "Recorded embeddings and vector search; practised TCP and HTTP." });
+check(
+  summary.summarySaved && summary.answers.length === 2 && summary.explained.length === 3,
+  "summarize_session reports the session and saves the summary",
+);
+
 const end = await call("brain_state");
-check(end.learned === 2 && end.connections === 1, "brain_state reflects the session");
+check(end.learned === 2 && end.connections === 1 && end.domains.length === 2, "brain_state reflects the session: two domains, two learned, one connection");
 
 await client.close();
 console.log("smoke: ok");

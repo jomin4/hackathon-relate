@@ -132,7 +132,8 @@ relate --version
 - [x] Claude Code에 연결해 실제 대화로 시험 (2026-11-30). 문답 두 번으로 도구 호출, 그래프 갱신, 화면 반영을 확인하고 문제 셋을 찾아 고쳤다. 18절 참고.
 - [x] 뇌 열기 도구 `open_brain`, 화면 초점, 뇌 파일 지정, 포트 자동 넘김, 설치 때 화면 빌드 (2026-11-30). 18절 참고.
 - [x] 공유 허브 화면 1차 (2026-11-30): 우주 배경의 격자 갤러리 `/hub`, 개별 뇌 `/hub/<id>`. 예시 뇌 9개. 19절 참고.
-- [ ] 방향 확장 (2026-11-30 합의, 미구현): 모든 분야 학습자 대상, 기록·정리·맥락 도구, 분야 구조, 허브 서버. 19절 참고.
+- [x] 분야 구조와 기록·정리·맥락·재구성 도구 (2026-11-30): 모든 분야 학습자 대상, 빈 뇌에서 시작, 도구 11개, 테스트 27개. 20절 참고.
+- [ ] 허브 서버와 게시(`publish_brain`), 세션 두 개 처리, `npx` 설치, CI. 19절·20절 참고.
 - [ ] README 작성 (영어), 새 환경에서 재현 확인
 - [ ] 결합 순간 애니메이션, 시간 슬라이더
 - [ ] Relate CLI를 npm 패키지와 같은 버전으로 올리기 (CLI 1.2.0, npm 1.4.0. 설치 스크립트 재실행)
@@ -365,11 +366,11 @@ web/public/brain.glb 뇌 모델
 | `npm run mcp` | MCP 서버(stdio)와 화면용 HTTP를 함께 실행. 저장소는 `data/brain.rl`, `ENGRAM_DB`로 바꿀 수 있다 |
 | `npm run view` | 화면용 HTTP만 실행 (에이전트 없이 뇌 보기). 포트 4319, `ENGRAM_PORT`로 바꿀 수 있다. 포트가 쓰이는 중이면 다음 번호로 넘어간다 |
 | `npm run view -- data/my-brain.local.rl --open` | 다른 뇌 파일을 열고 브라우저도 연다. 없는 파일이면 오류로 끝난다 |
-| `npm run seed` | 개념 시드를 저장소에 적재. 기억 상태는 유지한다 |
-| `npm run seed -- --reset` | 저장소를 지우고 빈 뇌로 다시 만들기 |
+| `npm run seed` | 백엔드 커리큘럼 팩을 저장소에 적재. 기억 상태는 유지한다. `npm run seed -- backend ai frontend`처럼 팩을 고를 수 있다 |
+| `npm run seed -- --reset` | 저장소를 지우고 빈 뇌로 다시 만들기 (팩 이름을 붙이면 그 팩만 적재) |
 | `npm run hub:samples` | 허브 갤러리용 예시 뇌 9개를 `web/public/hub-data/`에 다시 만든다. 시계가 고정이라 결과가 같다 |
 | `npm run replay` | 저장소를 지우고 모의 학습자의 8주치 학습을 재생해 예시 뇌를 만든다. 도구 호출이 한 줄씩 출력된다 (`-- --quiet`는 요약만) |
-| `npm test` | 기억 알고리즘 테스트 14개 |
+| `npm test` | 테스트 27개 (기억 알고리즘 14, 기록·맥락·재구성·마이그레이션 13) |
 | `npm run web` | 화면 개발 서버 (http://localhost:5173) |
 | `npm run build:web` | 화면 빌드 (`web/dist`, 커밋하지 않는다) |
 | `npm run typecheck` | 서버와 화면의 타입 검사 |
@@ -655,3 +656,75 @@ Claude Code(이 세션)가 에이전트, 사용자가 학습자가 되어 `data/
 - 허브 서버, 게시(`publish_brain`), 로그인. 지금 갤러리의 뇌는 모두 예시다.
 - 갤러리 정렬·검색, 뇌 비교, 학습 경로 가져오기.
 - 모바일 화면 확인.
+
+## 20. 분야 구조와 기록·맥락 도구 (2026-11-30)
+
+이 절이 12절, 15절, 16절의 그래프 모델과 도구 설명보다 우선한다. 앞 절의 `Region`, "MCP 도구 5개", "빈 저장소에 시드 자동 적재"는 옛 내용이다.
+
+### 역할 분담 원칙
+
+에이전트가 **내용**(개념 이름, 한 줄 정의, 선수 관계, 분야)을 정하고, 서버가 **저장 방식**(노드·관계, id, 중복 합치기, 기억 값, 뇌 영역 배정)을 정한다. 에이전트는 Cypher를 쓰지 않는다.
+
+### 그래프 모델 (스키마 버전 2)
+
+| 노드 | 주요 속성 |
+|---|---|
+| `Domain` | `key`(소문자 이름, 유일), `name`, `lobe`, `color`, `slot` |
+| `Topic` | `id`(`<domain>/<topic>` 슬러그), `name` |
+| `Concept` | 이전과 같음. `state`는 `new`/`exposed`/`learning`/`consolidated` |
+| `Note` | `id`, `at`, `kind`(`note`/`summary`), `text` |
+| `Project` | `key`, `name` |
+| `Meta` | `id: 'engram'`, `schemaVersion` |
+
+| 관계 | 의미 |
+|---|---|
+| `(Concept)-[:IN_TOPIC]->(Topic)-[:IN_DOMAIN]->(Domain)` | 개념의 자리. `IN_REGION`을 대체한다 |
+| `(Session)-[:HAS]->(Note)-[:ABOUT]->(Concept)` | 사용자가 남긴 맥락 |
+| `(Note)-[:IN_PROJECT]->(Project)`, `(Session)-[:IN_PROJECT]->(Project)`, `(Concept)-[:USED_IN]->(Project)` | 어디서 배우고 썼는지 |
+
+- 분야는 엽 하나를 차지한다. 순서: frontal, temporal, parietal, occipital, cerebellum, insula, cingulate, medial. 최대 8개(`MAX_DOMAINS`)이고 넘으면 `remember`가 거절하며 기존 분야 목록을 돌려준다.
+- 주제는 엽 안의 한 구역이다 (`web/src/layout.ts`: 주제 이름의 해시로 기준점을 잡고 가까운 표면 점들만 쓴다). 주제마다 분야 색에서 조금씩 다른 색을 쓴다.
+- 개념 id는 `<분야 슬러그>-<이름 슬러그>`. 라틴 문자가 없는 이름(한글 등)은 해시로 만든다. 같은 이름(대소문자 무시)은 같은 개념으로 본다.
+- 전문 검색 인덱스 둘: `concept_text`(이름, 정의), `note_text`(메모 본문).
+- 코드: `src/graph/areas.ts`(분야·주제), `src/graph/schema.ts`(제약, 마이그레이션), `src/memory/knowledge.ts`(새 도구 본체), `src/seed/packs.ts`(커리큘럼 팩).
+
+### MCP 도구 11개
+
+| 도구 | 하는 일 |
+|---|---|
+| `remember` | 기록 요청. 개념 여러 개(최대 20), 선수 관계, 메모, 프로젝트를 한 트랜잭션으로 넣는다. 있는 개념은 재사용. 선수 관계가 고리를 만들면 그 선만 건너뛴다. 흐린 노드로만 생긴다 |
+| `recall_context` | **핵심 질의 6.** 작업 설명으로 개념과 메모를 전문 검색하고, 찾은 개념에서 그래프를 따라 약한 선수 개념, 강하게 연결된 개념, 메모, 프로젝트를 모은다. 개념마다 `solid`/`shaky`/`heard`/`unknown` 수준과 설명 지침을 준다 |
+| `summarize_session` | 이번 세션의 기록·답·점수 전파·결합을 돌려준다. `summary`를 주면 세션의 모든 개념에 메모로 저장 |
+| `reorganize` | 개념 이동, 이름 바꾸기, 중복 합치기. 합칠 때 복습 기록과 더 강한 기억을 남긴다. 한 호출의 변경은 전부 되거나 전부 안 된다. 빈 주제·분야는 지워져 엽이 비워진다 |
+| `add_curriculum` | 커리큘럼 팩(`backend` 53개, `ai` 18개, `frontend` 13개)을 배우지 않은 개념으로 불러온다 |
+| `brain_state`, `open_brain`, `log_exposure`, `next_question`, `record_answer`, `find_gap` | 이전과 같다. `region` 인자는 `area`(분야 또는 주제 이름)로 바뀌었다 |
+
+MCP 프롬프트는 4개: `remember`, `quiz`, `status`, `brain`.
+
+### 달라진 동작
+
+- **새 저장소는 빈 뇌다.** 시드를 자동으로 넣지 않는다. 빈 뇌에서 `next_question`은 `remember`나 `add_curriculum`을 안내한다.
+- **마이그레이션**: 서버가 저장소를 열 때 버전 1(`Region`)이면 `Backend` 분야와 주제 4개로 바꾼다. 열기 전에 파일 사본을 뜨고, 마이그레이션이 필요했으면 `<파일>.v1.bak`으로 남긴다 (열린 저장소는 잠겨서 복사할 수 없다). 실제 버전 1 저장소로 확인했다: 개념 53, 학습 44, 연결 49가 그대로였다.
+- 사용자의 개인 뇌 `data/my-brain.local.rl`은 다음에 에이전트가 연결될 때 자동으로 바뀐다.
+- `/api/brain` 응답에 `domains`가 추가되고 노드의 `region`이 `domain`, `topic`으로 바뀌었다. 화면은 엽 색과 범례를 여기서 읽는다 (`web/src/brainData.ts`의 `REGIONS` 상수는 없앴다).
+- 화면 주소의 `?region=`은 `?area=`가 되었다.
+- 예시 뇌 `data/brain.rl`: 팩 세 개를 8주 학습하고, 사흘은 `remember`로 업무에서 나온 개념을 기록한 모습이다. 88개 중 62개 학습, 연결 56개, 결합 6개, 프로젝트 3개의 메모.
+- 허브 예시 9개도 분야 조합이 서로 다르게 다시 만들었다.
+
+### 확인한 것
+
+- `npm test` 27개, `npm run typecheck`, `npm run smoke`(도구 11개를 실제 MCP 통신으로 호출) 통과.
+- 브라우저: 예시 뇌에서 분야 세 개가 서로 다른 엽에 색으로 나오고, 허브 갤러리도 그려진다.
+- Relate에서 동작을 확인한 것: `CALL db.index.fulltext.queryNodes(...) YIELD ... MATCH`, 가변 길이 경로로 고리 검사, `MERGE`의 `ON MATCH`, 패턴 술어 `WHERE NOT (c)-[:IN_TOPIC]->(:Topic)`.
+
+### 알게 된 것
+
+- `@relate/relate`의 `Database`에는 `close()`가 없다. `Database.open(path, { readOnly: true })`로 읽기 전용 핸들을 여러 개 열 수 있다. 세션 두 개 문제를 풀 때 쓸 수 있다 (두 번째 서버는 읽기 전용으로 열고 쓰기는 첫 서버에 넘김).
+- 속성 이름 `order`는 Cypher 예약어와 겹쳐 `slot`으로 했다.
+
+### 아직 없는 것
+
+- 연결된 에이전트로 새 도구를 실제 대화에서 써 보는 것 (앱 재시작 필요).
+- 동의어 중복 감지는 전문 검색 후보 제시까지만 한다. 벡터 검색은 넣지 않았다.
+- 해마에서 새 개념이 생겨 엽으로 옮겨가는 연출, 결합 애니메이션, 시간 슬라이더.
+- 허브 서버, `publish_brain`, 세션 두 개 처리, `npx` 설치, CI.

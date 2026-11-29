@@ -29,3 +29,7 @@ Thumbs.db
 
 # Personal brains used while developing. The store judges inspect is data/brain.rl.
 *.local.rl
+
+# Store copies made before a migration, and the temporary copy taken while opening
+*.bak
+*.opening.tmp

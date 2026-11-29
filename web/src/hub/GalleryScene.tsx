@@ -2,7 +2,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { type RefObject, useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { dressBrain, useBrainModel } from "../Brain";
-import { type BrainState, REGIONS } from "../brainData";
+import { type BrainState, tintOf } from "../brainData";
 import { glow } from "../Concepts";
 import { layoutConcepts } from "../layout";
 
@@ -125,10 +125,11 @@ function MiniBrain({
   const outer = useRef<THREE.Group>(null);
   const spin = useRef<THREE.Group>(null);
   const size = useThree((three) => three.size);
-  const brain = useMemo(() => dressBrain(model, true), [model]);
+  const brain = useMemo(() => dressBrain(model, state.domains, true), [model, state]);
 
   const { points, lines } = useMemo(() => {
-    const positions = layoutConcepts(reference, state.nodes, state.edges);
+    const positions = layoutConcepts(reference, state.nodes, state.edges, state.domains);
+    const tint = tintOf(state);
     const byId = new Map(state.nodes.map((node) => [node.id, node]));
     const color = new THREE.Color();
 
@@ -138,7 +139,7 @@ function MiniBrain({
       const position = positions.get(node.id);
       // Concepts the owner never met are left out: the gallery shows what each person knows.
       if (!position || node.state === "new") continue;
-      color.set(REGIONS[node.region]?.color ?? "#ffffff").lerp(new THREE.Color("#ffffff"), 0.25).multiplyScalar(glow(node.state, node.retrievability));
+      color.set(tint(node)).lerp(new THREE.Color("#ffffff"), 0.25).multiplyScalar(glow(node.state, node.retrievability));
       spots.push(position.x, position.y, position.z);
       spotColors.push(color.r, color.g, color.b);
     }
@@ -154,7 +155,7 @@ function MiniBrain({
       const b = positions.get(edge.target);
       if (!a || !b) continue;
       if (edge.fused) color.copy(FUSED);
-      else color.set(REGIONS[byId.get(edge.source)?.region ?? ""]?.color ?? "#ffffff").multiplyScalar(0.15 + edge.strength * 0.6);
+      else color.set(byId.has(edge.source) ? tint(byId.get(edge.source)!) : "#ffffff").multiplyScalar(0.15 + edge.strength * 0.6);
       segments.push(a.x, a.y, a.z, b.x, b.y, b.z);
       segmentColors.push(color.r, color.g, color.b, color.r, color.g, color.b);
     }

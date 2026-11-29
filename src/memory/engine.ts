@@ -4,10 +4,12 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Connection } from "@relate/relate";
+import { DEFAULT_TOPIC, ensureDomain, ensureTopic, keyOf, listDomains, slug } from "../graph/areas.js";
 import { CONSOLIDATED_DAYS, DUE_BELOW, FUSE_THRESHOLD, SOLID_DAYS, recallExpr, recallParams } from "../graph/recall.js";
 import { type Grade, type Memory, recallStability, retrievability, review } from "./fsrs.js";
 
-export type Context = { conn: Connection; sessionId: string; agent: string };
+/** One connected agent session. `project` is the codebase the developer is working in, once the agent names it. */
+export type Context = { conn: Connection; sessionId: string; agent: string; project?: string };
 
 export function newContext(conn: Connection, agent = "unknown"): Context {
   return { conn, sessionId: randomUUID(), agent };
@@ -21,18 +23,26 @@ const ASSOCIATE_RATE = 0.45;
 const ASSOCIATE_RATE_IMPLIED = 0.25;
 
 const DAY_MS = 86_400_000;
-const round = (value: number, digits = 2) => Number(value.toFixed(digits));
+export const round = (value: number, digits = 2) => Number(value.toFixed(digits));
 const daysBetween = (from: string | null, to: Date) => (from ? Math.max(0, (to.getTime() - Date.parse(from)) / DAY_MS) : 0);
 const stateFor = (stability: number) => (stability >= CONSOLIDATED_DAYS ? "consolidated" : "learning");
 
-function ensureSession(ctx: Context, now: Date) {
+export function ensureSession(ctx: Context, now: Date) {
   ctx.conn.query(
     "MERGE (s:Session {id: $id}) ON CREATE SET s.startedAt = datetime($at), s.agent = $agent",
     { id: ctx.sessionId, at: now.toISOString(), agent: ctx.agent },
   );
+  if (ctx.project?.trim()) {
+    ctx.conn.query(
+      `MATCH (s:Session {id: $id})
+       MERGE (p:Project {key: $key}) ON CREATE SET p.name = $name, p.firstSeenAt = datetime($at)
+       MERGE (s)-[:IN_PROJECT]->(p)`,
+      { id: ctx.sessionId, key: keyOf(ctx.project), name: ctx.project.trim(), at: now.toISOString() },
+    );
+  }
 }
 
-function transaction<T>(conn: Connection, work: () => T): T {
+export function transaction<T>(conn: Connection, work: () => T): T {
   conn.begin();
   try {
     const result = work();
@@ -44,22 +54,23 @@ function transaction<T>(conn: Connection, work: () => T): T {
   }
 }
 
-type ConceptRow = {
+export type ConceptRow = {
   id: string;
   name: string;
   summary: string;
-  region: string;
+  domain: string;
+  topic: string;
   state: string;
   stability: number | null;
   difficulty: number | null;
   lastReviewedAt: string | null;
 };
 
-function findConcept(conn: Connection, idOrName: string): ConceptRow | null {
+export function findConcept(conn: Connection, idOrName: string): ConceptRow | null {
   const rows = conn.query(
-    `MATCH (c:Concept)-[:IN_REGION]->(r:Region)
+    `MATCH (c:Concept)-[:IN_TOPIC]->(t:Topic)-[:IN_DOMAIN]->(d:Domain)
      WHERE c.id = $key OR toLower(c.name) = toLower($key)
-     RETURN c.id AS id, c.name AS name, c.summary AS summary, r.name AS region, c.state AS state,
+     RETURN c.id AS id, c.name AS name, c.summary AS summary, d.name AS domain, t.name AS topic, c.state AS state,
             c.stability AS stability, c.difficulty AS difficulty, toString(c.lastReviewedAt) AS lastReviewedAt
      LIMIT 1`,
     { key: idOrName.trim() },
@@ -67,7 +78,65 @@ function findConcept(conn: Connection, idOrName: string): ConceptRow | null {
   return (rows[0] as ConceptRow | undefined) ?? null;
 }
 
-function suggest(conn: Connection, text: string) {
+/**
+ * Creates a concept the brain does not have, unlearned, inside a topic. The caller runs the transaction
+ * and has made sure the domain exists. Returns the new id.
+ */
+export function createConcept(ctx: Context, input: { name: string; summary: string; domain: string; topic?: string }) {
+  const { conn } = ctx;
+  const topic = ensureTopic(conn, input.domain, input.topic ?? DEFAULT_TOPIC);
+  const base = `${slug(input.domain).slice(0, 12)}-${slug(input.name)}`;
+  let id = base;
+  for (let n = 2; conn.query("MATCH (c:Concept {id: $id}) RETURN c.id AS id", { id }).rows.length > 0; n++) id = `${base}-${n}`;
+  conn.query(
+    `MATCH (t:Topic {id: $topic})
+     CREATE (c:Concept {id: $id, name: $name, summary: $summary, state: 'new', reps: 0, lapses: 0, addedBy: $agent})-[:IN_TOPIC]->(t)`,
+    { topic: topic.id, id, name: input.name.trim(), summary: input.summary.trim(), agent: ctx.agent },
+  );
+  return id;
+}
+
+/**
+ * Adds prerequisite edges from a concept. A reference that would close a loop is refused:
+ * a loop would leave every concept on it waiting for the others.
+ */
+export function addPrerequisites(conn: Connection, id: string, requiredIds: string[]) {
+  const skipped: string[] = [];
+  for (const required of new Set(requiredIds)) {
+    if (required === id) continue;
+    const loop = conn.query(
+      "MATCH path = (:Concept {id: $required})-[:REQUIRES*1..8]->(:Concept {id: $id}) RETURN count(path) AS n",
+      { id, required },
+    ).rows[0];
+    if (Number(loop.n) > 0) {
+      skipped.push(required);
+      continue;
+    }
+    conn.query(
+      "MATCH (c:Concept {id: $id}), (p:Concept {id: $required}) MERGE (c)-[q:REQUIRES]->(p) ON CREATE SET q.weight = 1.0",
+      { id, required },
+    );
+  }
+  return skipped;
+}
+
+/** Writes one Exposure of a concept in this session and turns a new concept into an exposed one. */
+export function writeExposure(ctx: Context, conceptId: string, context: string, now: Date) {
+  ctx.conn.query(
+    `MATCH (s:Session {id: $session}), (c:Concept {id: $id})
+     CREATE (s)-[:HAS]->(e:Exposure {id: $exposure, at: datetime($at), context: $context})-[:OF]->(c)
+     SET c.state = CASE WHEN c.state = 'new' THEN 'exposed' ELSE c.state END`,
+    { session: ctx.sessionId, id: conceptId, exposure: randomUUID(), at: now.toISOString(), context },
+  );
+  if (ctx.project?.trim()) {
+    ctx.conn.query(
+      "MATCH (c:Concept {id: $id}), (p:Project {key: $key}) MERGE (c)-[:USED_IN]->(p)",
+      { id: conceptId, key: keyOf(ctx.project) },
+    );
+  }
+}
+
+export function suggest(conn: Connection, text: string) {
   try {
     const query = text.replace(/[^\p{L}\p{N} ]+/gu, " ").trim();
     if (!query) return [];
@@ -89,7 +158,8 @@ export type ExposureInput = {
   concept: string;
   context?: string;
   /** Only for a concept the brain does not have yet. */
-  region?: string;
+  domain?: string;
+  topic?: string;
   summary?: string;
   requires?: string[];
 };
@@ -104,58 +174,36 @@ export function logExposure(ctx: Context, input: ExposureInput, now = new Date()
   let created = false;
 
   if (!concept) {
-    if (!input.region || !input.summary) {
+    if (!input.domain || !input.summary) {
       return {
         ok: false as const,
-        error: `Unknown concept "${input.concept}". Pass an existing id, or add region and summary to create it.`,
+        error: `Unknown concept "${input.concept}". Pass an existing id, or add domain and summary to create it.`,
         suggestions: suggest(conn, input.concept),
-        regions: conn.query("MATCH (r:Region) RETURN r.name AS name ORDER BY name").rows.map((row) => row.name),
+        domains: listDomains(conn).map((domain) => domain.name),
       };
     }
-    const region = conn.query("MATCH (r:Region {name: $name}) RETURN r.name AS name", { name: input.region }).rows[0];
-    if (!region) {
-      return {
-        ok: false as const,
-        error: `Unknown region "${input.region}".`,
-        suggestions: [],
-        regions: conn.query("MATCH (r:Region) RETURN r.name AS name ORDER BY name").rows.map((row) => row.name),
-      };
-    }
-    const requires = (input.requires ?? []).map((key) => findConcept(conn, key)?.id).filter((id): id is string => !!id);
-    const id = `${input.region.slice(0, 4).toLowerCase()}-${input.concept.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
-    transaction(conn, () => {
-      conn.query(
-        `MATCH (r:Region {name: $region})
-         MERGE (c:Concept {id: $id})
-         ON CREATE SET c.name = $name, c.summary = $summary, c.state = 'new', c.reps = 0, c.lapses = 0, c.addedBy = $agent
-         MERGE (c)-[:IN_REGION]->(r)`,
-        { id, name: input.concept.trim(), summary: input.summary!, region: input.region!, agent: ctx.agent },
-      );
-      conn.query(
-        `UNWIND $requires AS required
-         MATCH (c:Concept {id: $id}), (p:Concept {id: required})
-         MERGE (c)-[q:REQUIRES]->(p) ON CREATE SET q.weight = 1.0`,
-        { id, requires },
-      );
+    const made = transaction(conn, () => {
+      const domain = ensureDomain(conn, input.domain!);
+      if (!domain.ok) return domain;
+      const id = createConcept(ctx, { name: input.concept, summary: input.summary!, domain: domain.name, topic: input.topic });
+      const requires = (input.requires ?? []).map((key) => findConcept(conn, key)?.id).filter((found): found is string => !!found);
+      addPrerequisites(conn, id, requires);
+      return { ok: true as const, id };
     });
-    concept = findConcept(conn, id)!;
+    if (!made.ok) return { ok: false as const, error: made.error, suggestions: [], domains: made.domains };
+    concept = findConcept(conn, made.id)!;
     created = true;
   }
 
   transaction(conn, () => {
     ensureSession(ctx, now);
-    conn.query(
-      `MATCH (s:Session {id: $session}), (c:Concept {id: $id})
-       CREATE (s)-[:HAS]->(e:Exposure {id: $exposure, at: datetime($at), context: $context})-[:OF]->(c)
-       SET c.state = CASE WHEN c.state = 'new' THEN 'exposed' ELSE c.state END`,
-      { session: ctx.sessionId, id: concept!.id, exposure: randomUUID(), at: now.toISOString(), context: input.context ?? "" },
-    );
+    writeExposure(ctx, concept!.id, input.context ?? "", now);
   });
 
   const state = concept.state === "new" ? "exposed" : concept.state;
   return {
     ok: true as const,
-    concept: { id: concept.id, name: concept.name, region: concept.region, state },
+    concept: { id: concept.id, name: concept.name, domain: concept.domain, topic: concept.topic, state },
     created,
     note:
       state === "exposed"
@@ -337,17 +385,17 @@ const RUBRIC =
  * then a concept that was explained but never tested; then a new concept whose prerequisites are all solid
  * (learned, and stable for at least SOLID_DAYS: a prerequisite recalled only with difficulty does not open the next concept).
  */
-export function nextQuestion(ctx: Context, input: { region?: string } = {}, now = new Date()) {
+export function nextQuestion(ctx: Context, input: { area?: string } = {}, now = new Date()) {
   const rows = ctx.conn.query(
-    `MATCH (c:Concept)-[:IN_REGION]->(reg:Region)
-     WHERE $region IS NULL OR reg.name = $region
-     WITH c, reg, ${recallExpr("c")} AS recall
+    `MATCH (c:Concept)-[:IN_TOPIC]->(reg:Topic)-[:IN_DOMAIN]->(dom:Domain)
+     WHERE $area IS NULL OR toLower(reg.name) = $area OR toLower(dom.name) = $area
+     WITH c, reg, dom, ${recallExpr("c")} AS recall
      OPTIONAL MATCH (c)-[:REQUIRES]->(d:Concept)
-     WITH c, reg, recall, collect(d) AS direct
-     WITH c, reg, recall,
+     WITH c, reg, dom, recall, collect(d) AS direct
+     WITH c, reg, dom, recall,
           [x IN direct | x.name] AS prerequisites,
           [x IN direct WHERE x.stability IS NULL OR x.stability < $solid | x.name] AS missing
-     WITH c, reg, recall, prerequisites,
+     WITH c, reg, dom, recall, prerequisites,
           CASE WHEN c.stability IS NOT NULL AND recall < $due THEN 'review'
                WHEN c.stability IS NULL AND c.state = 'exposed' AND size(missing) = 0 THEN 'first_test'
                WHEN c.stability IS NULL AND c.state = 'new' AND size(missing) = 0 THEN 'introduce'
@@ -355,17 +403,23 @@ export function nextQuestion(ctx: Context, input: { region?: string } = {}, now 
      WHERE mode IS NOT NULL
      OPTIONAL MATCH (c)-[:REQUIRES*1..${CREDIT_MAX_HOPS}]->(p:Concept)
      WHERE p.stability IS NOT NULL AND ${recallExpr("p")} < $due
-     WITH c, reg, recall, prerequisites, mode, collect(DISTINCT p.name) AS covers
-     RETURN c.id AS id, c.name AS name, c.summary AS summary, reg.name AS region, c.state AS state,
+     WITH c, reg, dom, recall, prerequisites, mode, collect(DISTINCT p.name) AS covers
+     RETURN c.id AS id, c.name AS name, c.summary AS summary, reg.name AS topic, dom.name AS domain, c.state AS state,
             recall, mode, prerequisites, covers
      ORDER BY CASE mode WHEN 'review' THEN 0 WHEN 'first_test' THEN 1 ELSE 2 END,
               size(covers) DESC, recall ASC, size(prerequisites) ASC, id ASC
      LIMIT 3`,
-    { ...recallParams(now), due: DUE_BELOW, solid: SOLID_DAYS, region: input.region ?? null },
+    { ...recallParams(now), due: DUE_BELOW, solid: SOLID_DAYS, area: input.area ? keyOf(input.area) : null },
   ).rows;
 
   if (rows.length === 0) {
-    return { ok: true as const, mode: "none" as const, message: "Nothing is due and nothing new is ready. The brain is up to date." };
+    return {
+      ok: true as const,
+      mode: "none" as const,
+      message:
+        "Nothing is due and nothing new is ready. If the brain is empty, record what the developer learns with remember, " +
+        "or load a ready-made path with add_curriculum.",
+    };
   }
 
   const describe = (row: (typeof rows)[number]) => {
@@ -380,7 +434,7 @@ export function nextQuestion(ctx: Context, input: { region?: string } = {}, now 
           : "New, and every prerequisite is solidly learned.";
     return {
       mode: row.mode as "review" | "first_test" | "introduce",
-      concept: { id: String(row.id), name: String(row.name), summary: String(row.summary), region: String(row.region) },
+      concept: { id: String(row.id), name: String(row.name), summary: String(row.summary), domain: String(row.domain), topic: String(row.topic) },
       recall,
       prerequisites: row.prerequisites as string[],
       alsoRefreshes: covers,

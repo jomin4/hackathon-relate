@@ -16,7 +16,7 @@ export type HubEntry = {
   recall: number;
   connections: number;
   fused: number;
-  regions: { name: string; concepts: number; learned: number }[];
+  domains: { name: string; color: string; concepts: number; learned: number }[];
 };
 
 // Until the hub server exists, shared brains are static snapshots (npm run hub:samples).

@@ -166,3 +166,34 @@ test("a failed write leaves the brain unchanged", () => {
   assert.equal(result.ok, false);
   assert.equal(Number(one(ctx, "MATCH (r:Review) RETURN count(r) AS n").n), 0);
 });
+
+test("a prerequisite recalled only with difficulty does not open the next concept", () => {
+  const ctx = freshBrain();
+  // net-http requires net-tcp.
+  recordAnswer(ctx, { concept: "net-tcp", rating: 2 }, day(0));
+  const fragile = nextQuestion(ctx, { region: "Network" }, day(0));
+  assert.ok(fragile.mode !== "none" && fragile.concept.id !== "net-http", "HTTP stays closed while TCP is fragile");
+
+  recordAnswer(ctx, { concept: "net-tcp", rating: 3 }, day(1));
+  const row = one(ctx, "MATCH (c:Concept {id:'net-tcp'}) RETURN c.stability AS s");
+  assert.ok(Number(row.s) >= 2);
+  logExposure(ctx, { concept: "net-http" }, day(1));
+  const solid = nextQuestion(ctx, { region: "Network" }, day(1));
+  assert.ok(solid.mode === "first_test" && solid.concept.id === "net-http", "HTTP opens once TCP is solid");
+});
+
+test("find_gap reports a fragile prerequisite even right after it was reviewed", () => {
+  const ctx = freshBrain();
+  recordAnswer(ctx, { concept: "net-tcp", rating: 2 }, day(0));
+  const result = findGap(ctx, { concept: "net-http" }, day(0));
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.gaps[0].concept.id, "net-tcp");
+  assert.match(result.gaps[0].why, /^fragile/);
+
+  const solidCtx = freshBrain();
+  recordAnswer(solidCtx, { concept: "net-tcp", rating: 3 }, day(0));
+  const none = findGap(solidCtx, { concept: "net-http" }, day(0));
+  assert.ok(none.ok && none.gaps.length === 0);
+  assert.ok(none.ok && none.message.startsWith("Every prerequisite"));
+});

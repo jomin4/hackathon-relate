@@ -18,12 +18,17 @@ const TYPES: Record<string, string> = {
 };
 
 export const DEFAULT_PORT = 4319;
+/** If the port is taken (a second agent session, say), the next ones are tried. */
+const PORT_ATTEMPTS = 10;
+
+/** True when the built 3D view is there to be served. */
+export const viewIsBuilt = () => existsSync(join(webDist, "index.html"));
 
 /**
  * Serves the brain state to the 3D view, and the built view itself when web/dist exists.
- * Binds to loopback only.
+ * Binds to loopback only. Resolves with the port it listens on, or null if none was free.
  */
-export function startHttp(conn: Connection, port: number = Number(process.env.ENGRAM_PORT ?? DEFAULT_PORT)) {
+export function startHttp(conn: Connection, port: number = Number(process.env.ENGRAM_PORT ?? DEFAULT_PORT)): Promise<number | null> {
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
 
@@ -61,12 +66,22 @@ export function startHttp(conn: Connection, port: number = Number(process.env.EN
     res.end(readFileSync(file));
   });
 
-  server.on("error", (error: NodeJS.ErrnoException) => {
-    // Another Engram server may already own the port. MCP keeps working without the view.
-    console.error(`engram: view server not started on port ${port} (${error.code ?? error.message})`);
+  return new Promise((done) => {
+    let attempt = 0;
+    const listen = () => server.listen(port === 0 ? 0 : port + attempt, "127.0.0.1");
+    server.on("error", (error: NodeJS.ErrnoException) => {
+      attempt += 1;
+      if (error.code === "EADDRINUSE" && port !== 0 && attempt < PORT_ATTEMPTS) return listen();
+      // MCP keeps working without the view.
+      console.error(`engram: view server not started (${error.code ?? error.message})`);
+      done(null);
+    });
+    server.on("listening", () => {
+      const address = server.address();
+      const actual = typeof address === "object" && address ? address.port : port;
+      console.error(`engram: view on http://localhost:${actual}`);
+      done(actual);
+    });
+    listen();
   });
-  server.listen(port, "127.0.0.1", () => {
-    console.error(`engram: view on http://localhost:${port}`);
-  });
-  return server;
 }

@@ -1,20 +1,32 @@
 // Engram server: one process owns the Relate store and serves both surfaces.
 //   npm run mcp    MCP tools on stdio (for a coding agent) + the view API over HTTP
 //   npm run view   the view API over HTTP only (no agent needed)
+//   npm run view -- data/other.rl --open   view another brain file and open the browser
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { readBrainState } from "../graph/brainState.js";
-import { openStore } from "../graph/db.js";
+import { DEFAULT_STORE, openStore, resolveStore } from "../graph/db.js";
+import { DUE_BELOW } from "../graph/recall.js";
 import { ensureSchema } from "../graph/schema.js";
 import { findGap, logExposure, newContext, nextQuestion, recordAnswer } from "../memory/engine.js";
 import type { Grade } from "../memory/fsrs.js";
 import { isEmpty, loadCurriculum } from "../seed/curriculum.js";
-import { startHttp } from "./http.js";
+import { startHttp, viewIsBuilt } from "./http.js";
 
 const viewOnly = process.argv.includes("--view");
 
-const { db, conn, path } = openStore();
+// A brain file can be named on the command line: npm run view -- data/my-brain.local.rl
+const requested = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
+if (requested && !existsSync(resolveStore(requested))) {
+  // Opening would create an empty brain there, which is not what "view this file" means.
+  console.error(`engram: no brain file at ${resolveStore(requested)}`);
+  process.exit(1);
+}
+
+const { db, conn, path } = openStore(requested ?? process.env.ENGRAM_DB ?? DEFAULT_STORE);
 ensureSchema(conn);
 if (isEmpty(conn)) loadCurriculum(conn); // a new store starts with the backend curriculum, all unlearned
 
@@ -25,9 +37,33 @@ const shutdown = () => {
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
-startHttp(conn);
 // stdout carries the MCP protocol. Log to stderr only.
 console.error(`engram: store ${path}`);
+const port = await startHttp(conn);
+
+/** Opens the default browser. Never throws: on failure the URL is still returned to the caller. */
+function openBrowser(url: string) {
+  if (process.env.ENGRAM_NO_OPEN) return false;
+  const [command, args]: [string, string[]] =
+    process.platform === "win32"
+      ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
+      : process.platform === "darwin"
+        ? ["open", [url]]
+        : ["xdg-open", [url]];
+  try {
+    const child = spawn(command, args, { detached: true, stdio: "ignore" });
+    child.on("error", () => {});
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+if (viewOnly && port !== null) {
+  if (!viewIsBuilt()) console.error("engram: the 3D view is not built. Run: npm run build:web");
+  else if (process.argv.includes("--open")) openBrowser(`http://localhost:${port}`);
+}
 
 if (!viewOnly) {
   const server = new McpServer(
@@ -40,6 +76,7 @@ if (!viewOnly) {
         "- Right after you explain a backend concept to them: call log_exposure.",
         "- When they want to practise, or at a natural pause: call next_question, ask the question it describes, wait for their answer, then call record_answer with an honest grade.",
         "- After a wrong answer: call find_gap and go back to the weakest prerequisite it names.",
+        "- When they ask to see their brain: call open_brain. It opens the 3D view in their browser.",
         "Reading an explanation does not strengthen memory. Only recalling does, so ask before you tell.",
         "Tell the developer what changed in their brain after record_answer: credited prerequisites and fused connections.",
       ].join("\n"),
@@ -58,13 +95,16 @@ if (!viewOnly) {
     {
       title: "Brain state",
       description:
-        "Read what the developer knows: every concept with its current probability of recall (0 to 1), weakest first, " +
-        "plus how many connections exist and how many are fused. Read-only. Call it at the start of a session and " +
-        "before explaining something, to match the explanation to what they already know. Concept ids from this list " +
-        "are what the other tools take.",
-      inputSchema: {},
+        "Read what the developer knows. Without arguments: totals, a count per region, and the learned concepts " +
+        "that are fading (probability of recall below 90%), weakest first. With region: every concept in that " +
+        "region with its id, state and probability of recall (0 to 1). Read-only. Call it at the start of a session " +
+        "and before explaining something, to match the explanation to what they already know. Concept ids from " +
+        "here are what the other tools take.",
+      inputSchema: {
+        region: z.string().optional().describe("List every concept in one region: Database, Network, Concurrency or Architecture."),
+      },
     },
-    async () => {
+    async ({ region }) => {
       const state = readBrainState(conn);
       const concepts = state.nodes
         .map((node) => ({
@@ -76,14 +116,82 @@ if (!viewOnly) {
         }))
         .sort((a, b) => a.recall - b.recall || a.id.localeCompare(b.id));
       const connections = state.edges.filter((edge) => edge.kind === "ASSOCIATED");
+      const learned = concepts.filter((concept) => concept.state === "learning" || concept.state === "consolidated");
+      const fading = learned.filter((concept) => concept.recall < DUE_BELOW);
+      const regions = [...new Set(concepts.map((concept) => concept.region))].sort();
+      if (region && !regions.includes(region)) return reply({ ok: false, error: `Unknown region "${region}".`, regions });
       return reply({
         at: state.at,
         concepts: concepts.length,
-        learned: state.nodes.filter((node) => node.stability !== null).length,
+        learned: learned.length,
         connections: connections.length,
         fused: connections.filter((edge) => edge.fused).length,
         states: "new = never met, exposed = explained but never recalled, learning, consolidated = stable for 3+ weeks",
-        list: concepts,
+        regions: regions.map((name) => ({
+          name,
+          concepts: concepts.filter((concept) => concept.region === name).length,
+          learned: learned.filter((concept) => concept.region === name).length,
+          fading: fading.filter((concept) => concept.region === name).length,
+        })),
+        ...(region
+          ? { list: concepts.filter((concept) => concept.region === region) }
+          : {
+              fading: fading.slice(0, 10),
+              fadingTotal: fading.length,
+              note: "Pass region to list every concept in it with its id.",
+            }),
+      });
+    },
+  );
+
+  server.registerTool(
+    "open_brain",
+    {
+      title: "Open the brain",
+      description:
+        "Show the developer their brain: opens the 3D view in their default browser and returns its URL. Call it " +
+        "when they ask to see or look at their brain, or to show where a concept sits. Pass concept to turn the " +
+        "view to that concept and highlight it, or region to highlight a whole region. Changes nothing in memory. " +
+        "If the browser did not open, give the developer the URL.",
+      inputSchema: {
+        concept: z.string().optional().describe("Concept id or name to turn to and highlight."),
+        region: z.string().optional().describe("Region to highlight: Database, Network, Concurrency or Architecture."),
+      },
+    },
+    async ({ concept, region }) => {
+      if (port === null) {
+        return reply({ ok: false, error: "The view server is not running: no free port. Close other Engram servers and reconnect." });
+      }
+      const state = readBrainState(conn);
+      const url = new URL(`http://localhost:${port}/`);
+      let focus: { id: string; name: string } | undefined;
+      if (concept) {
+        const key = concept.trim().toLowerCase();
+        const node = state.nodes.find((n) => n.id === key || n.name.toLowerCase() === key);
+        if (!node) return reply({ ok: false, error: `Unknown concept "${concept}". Use an id from brain_state.` });
+        focus = { id: node.id, name: node.name };
+        url.searchParams.set("focus", node.id);
+      } else if (region) {
+        if (!state.nodes.some((n) => n.region === region)) return reply({ ok: false, error: `Unknown region "${region}".` });
+        url.searchParams.set("region", region);
+      }
+      const built = viewIsBuilt();
+      const opened = built && openBrowser(url.href);
+      const connections = state.edges.filter((edge) => edge.kind === "ASSOCIATED");
+      return reply({
+        ok: built,
+        url: url.href,
+        opened,
+        focus: focus ?? (region ? { region } : null),
+        learned: state.nodes.filter((n) => n.stability !== null).length,
+        concepts: state.nodes.length,
+        connections: connections.length,
+        fused: connections.filter((edge) => edge.fused).length,
+        note: !built
+          ? "The 3D view is not built. Ask the developer to run `npm run build:web` in the Engram folder, then call open_brain again."
+          : opened
+            ? "The view opened in the browser. It updates by itself as answers are recorded."
+            : "The browser was not opened. Give the developer the URL.",
       });
     },
   );
@@ -209,6 +317,23 @@ if (!viewOnly) {
           "- the three concepts closest to being forgotten, with their recall percentage,",
           "- what Engram would ask next and why.",
           "Do not start a quiz. Do not call record_answer or log_exposure.",
+        ].join("\n"),
+      ),
+  );
+
+  server.registerPrompt(
+    "brain",
+    {
+      title: "Show my brain",
+      description: "Opens the 3D view of your brain in the browser.",
+      argsSchema: { concept: z.string().optional().describe("A concept to turn to and highlight") },
+    },
+    ({ concept }) =>
+      prompt(
+        [
+          `Call open_brain${concept ? ` with concept "${concept}"` : ""} to open my brain in the browser.`,
+          "Then tell me in two lines what I am looking at: how many concepts are learned and how many connections are fused.",
+          "If the browser did not open, give me the URL. Do not start a quiz.",
         ].join("\n"),
       ),
   );

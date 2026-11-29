@@ -1,5 +1,5 @@
 // Starts the Engram MCP server on an in-memory store and drives one short session
-// through all five tools over stdio, the way a coding agent would.
+// through all six tools over stdio, the way a coding agent would.
 // Run: npm run smoke
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [resolve(root, "node_modules", "tsx", "dist", "cli.mjs"), resolve(root, "src", "server", "index.ts")],
-  env: { ...(process.env as Record<string, string>), ENGRAM_DB: ":memory:", ENGRAM_PORT: "0" },
+  env: { ...(process.env as Record<string, string>), ENGRAM_DB: ":memory:", ENGRAM_PORT: "0", ENGRAM_NO_OPEN: "1" },
 });
 
 const client = new Client({ name: "engram-smoke", version: "0.1.0" });
@@ -32,10 +32,10 @@ const check = (condition: unknown, message: string) => {
 
 const { tools } = await client.listTools();
 console.log("tools:", tools.map((tool) => tool.name).join(", "));
-check(tools.length === 5, "five tools are registered");
+check(tools.length === 6, "six tools are registered");
 
 const { prompts } = await client.listPrompts();
-check(prompts.map((p) => p.name).sort().join(",") === "quiz,status", "two prompts are registered: quiz, status");
+check(prompts.map((p) => p.name).sort().join(",") === "brain,quiz,status", "three prompts are registered: brain, quiz, status");
 
 const start = await call("brain_state");
 check(start.concepts > 50 && start.learned === 0, `a new store holds the curriculum, nothing learned (${start.concepts} concepts)`);
@@ -55,6 +55,12 @@ check(http.connections.some((c: { id: string }) => c.id === "net-tcp"), "HTTP an
 
 const gap = await call("find_gap", { concept: "net-https" });
 check(gap.ok && gap.gaps[0]?.concept.id === "net-tls", `find_gap names the unlearned prerequisite: ${gap.gaps[0]?.path}`);
+
+const network = await call("brain_state", { region: "Network" });
+check(network.list.length > 5 && network.list.every((c: { region: string }) => c.region === "Network"), "brain_state lists one region on request");
+
+const view = await call("open_brain", { concept: "net-http" });
+check(/^http:\/\/localhost:\d+\/\?focus=net-http$/.test(view.url) && view.opened === false, `open_brain returns the view URL: ${view.url}`);
 
 const end = await call("brain_state");
 check(end.learned === 2 && end.connections === 1, "brain_state reflects the session");

@@ -14,6 +14,7 @@ import { SCHEMA_VERSION, ensureSchema, storedVersion } from "../graph/schema.js"
 import { findGap, logExposure, newContext, nextQuestion, recordAnswer } from "../memory/engine.js";
 import type { Grade } from "../memory/fsrs.js";
 import { recallContext, remember, reorganize, summarizeSession } from "../memory/knowledge.js";
+import { hubUrl, publishBrain, readReceipt, unpublishBrain } from "../memory/publish.js";
 import { addCurriculum } from "../seed/curriculum.js";
 import { PACKS } from "../seed/packs.js";
 import { startHttp, viewIsBuilt } from "./http.js";
@@ -64,7 +65,7 @@ process.on("SIGTERM", shutdown);
 
 // stdout carries the MCP protocol. Log to stderr only.
 console.error(`engram: store ${path}`);
-const port = await startHttp(conn);
+const port = await startHttp(conn, undefined, hubUrl());
 
 /** Opens the default browser. Never throws: on failure the URL is still returned to the caller. */
 function openBrowser(url: string) {
@@ -110,6 +111,7 @@ if (!viewOnly) {
         "- They ask to see their brain: call open_brain.",
         "- They ask to tidy up, or remember reports possible duplicates: call reorganize.",
         "- They want a ready-made path to study: call add_curriculum.",
+        "- They ask to share or publish their brain: call publish_brain. Only when they ask: it uploads a snapshot to a hub other people can see.",
         "",
         "Rules:",
         "- Before remember, look at brain_state: reuse an existing domain and topic when one fits. A domain is a broad field and owns a lobe of the brain; there is room for eight.",
@@ -155,6 +157,7 @@ if (!viewOnly) {
       const connections = state.edges.filter((edge) => edge.kind === "ASSOCIATED");
       const learned = concepts.filter((concept) => concept.state === "learning" || concept.state === "consolidated");
       const fading = learned.filter((concept) => concept.recall < DUE_BELOW);
+      const shared = readReceipt(path);
       const wanted = area?.trim().toLowerCase();
       const inArea = (concept: (typeof concepts)[number]) => concept.domain.toLowerCase() === wanted || concept.topic.toLowerCase() === wanted;
       if (wanted && !concepts.some(inArea)) {
@@ -167,6 +170,7 @@ if (!viewOnly) {
         connections: connections.length,
         fused: connections.filter((edge) => edge.fused).length,
         states: "new = never met, exposed = recorded or explained but never recalled, learning, consolidated = stable for 3+ weeks",
+        shared: shared ? { as: shared.name, url: shared.url, at: shared.publishedAt } : null,
         domains: state.domains.map((domain) => ({
           name: domain.name,
           lobe: domain.lobe,
@@ -290,6 +294,37 @@ if (!viewOnly) {
       inputSchema: { pack: z.string().describe(`One of: ${Object.keys(PACKS).join(", ")}.`) },
     },
     async ({ pack }) => reply(addCurriculum(conn, pack)),
+  );
+
+  server.registerTool(
+    "publish_brain",
+    {
+      title: "Share the brain",
+      description:
+        "Call ONLY when the developer asks to share or publish their brain. Uploads a snapshot to the Engram hub, " +
+        "where anyone with the link can look at it in 3D: concept names and definitions, how they connect, and how " +
+        "well each is remembered. Notes, questions, answers and project names are never uploaded. The first time, ask " +
+        "the developer for the display name to list it under and pass it as name; later calls replace the shared " +
+        "snapshot. Pass domains to share only some fields. Returns the URL: give it to the developer.",
+      inputSchema: {
+        name: z.string().optional().describe("Display name on the hub. Required the first time; ask the developer, do not invent one."),
+        tagline: z.string().optional().describe("One short line shown under the name, e.g. what they are studying."),
+        domains: z.array(z.string()).optional().describe("Share only these domains. Default: all of them."),
+      },
+    },
+    async (input) => reply(await publishBrain(conn, path, input)),
+  );
+
+  server.registerTool(
+    "unpublish_brain",
+    {
+      title: "Stop sharing the brain",
+      description:
+        "Call when the developer asks to stop sharing or to remove their brain from the hub. Deletes the shared " +
+        "snapshot there. The brain on this machine is not changed.",
+      inputSchema: {},
+    },
+    async () => reply(await unpublishBrain(path)),
   );
 
   server.registerTool(

@@ -28,6 +28,8 @@ queries and never set a memory value.
 | "Show me my brain", "where is X?" | `open_brain` |
 | "Tidy up my brain", or `remember` reported a duplicate | `reorganize` |
 | "Give me a path to study backend / AI / frontend" | `add_curriculum` |
+| "Share my brain", "publish it" | `publish_brain` |
+| "Stop sharing", "take it down" | `unpublish_brain` |
 
 ## Recording (`remember`)
 
@@ -69,9 +71,18 @@ proposing new ones. Mention the earlier project when a note comes from one.
    A prerequisite recalled only with difficulty blocks what is built on it; do not skip ahead.
 6. In `introduce` mode, explain first, then call `log_exposure`, then ask.
 
+## Sharing (`publish_brain`)
+
+Only when the person asks. It uploads a snapshot to a hub that other people can open: concept names
+and definitions, how they connect, how well each is remembered. Notes, questions, answers and
+project names stay on their machine. The first time, **ask them for the display name**; do not
+invent one. Tell them what was shared and give them the URL. To share only some fields pass
+`domains`. Publishing again replaces the snapshot.
+
 ## Do not
 
 - Do not call `log_exposure` or `remember` for things that were not actually discussed.
 - Do not record an answer the person did not give.
 - Do not invent ids. Take them from `brain_state` or from a tool result.
+- Do not publish a brain on your own initiative, and do not pick the display name for them.
 - Do not describe the brain in words when they ask to see it: call `open_brain`.

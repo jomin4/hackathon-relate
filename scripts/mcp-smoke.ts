@@ -11,7 +11,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [resolve(root, "node_modules", "tsx", "dist", "cli.mjs"), resolve(root, "src", "server", "index.ts")],
-  env: { ...(process.env as Record<string, string>), ENGRAM_DB: ":memory:", ENGRAM_PORT: "0", ENGRAM_NO_OPEN: "1" },
+  env: { ...(process.env as Record<string, string>), ENGRAM_DB: ":memory:", ENGRAM_PORT: "0", ENGRAM_NO_OPEN: "1", ENGRAM_HUB_URL: "http://127.0.0.1:9" },
 });
 
 const client = new Client({ name: "engram-smoke", version: "0.1.0" });
@@ -32,7 +32,7 @@ const check = (condition: unknown, message: string) => {
 
 const { tools } = await client.listTools();
 console.log("tools:", tools.map((tool) => tool.name).join(", "));
-check(tools.length === 11, "eleven tools are registered");
+check(tools.length === 13, "thirteen tools are registered");
 
 const { prompts } = await client.listPrompts();
 check(prompts.map((p) => p.name).sort().join(",") === "brain,quiz,remember,status", "four prompts are registered: brain, quiz, remember, status");
@@ -101,6 +101,12 @@ check(
   summary.summarySaved && summary.answers.length === 2 && summary.explained.length === 3,
   "summarize_session reports the session and saves the summary",
 );
+
+// No hub is running here: sharing must fail with a clear next step, and nothing is uploaded.
+const shared = await call("publish_brain", { name: "Smoke Test" });
+check(shared.ok === false && /npm run hub/.test(shared.error), "publish_brain explains that no hub is running");
+const unshared = await call("unpublish_brain");
+check(unshared.ok === false, "unpublish_brain has nothing to remove");
 
 const end = await call("brain_state");
 check(end.learned === 2 && end.connections === 1 && end.domains.length === 2, "brain_state reflects the session: two domains, two learned, one connection");

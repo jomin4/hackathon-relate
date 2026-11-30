@@ -1,9 +1,9 @@
 import { OrbitControls, Stars } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
-import { Suspense, useRef } from "react";
+import { Suspense, useMemo, useRef, useState } from "react";
 import { Brain } from "../Brain";
 import { GalleryBrains, Sky } from "./GalleryScene";
-import { type HubEntry, follow, useHubBrain, useHubBrains, useHubIndex } from "./hubData";
+import { type HubEntry, follow, useHubBrain, useHubBrains, useHubIndex, useHubSearch } from "./hubData";
 
 const NO_FOCUS = { concept: null, area: null };
 
@@ -25,8 +25,28 @@ function Domains({ entry }: { entry: HubEntry }) {
 
 /** The shared space: every published brain as a cell of a grid, floating in space. */
 export function HubGallery() {
-  const { data: entries, error } = useHubIndex();
+  const { data: entries, live, error } = useHubIndex();
   const brains = useHubBrains(entries);
+  const [query, setQuery] = useState("");
+  const search = useHubSearch(live ? query : "");
+
+  // With a search, only the brains that know a matching concept stay, best recall first.
+  const matches = useMemo(() => {
+    if (!search) return null;
+    const best = new Map<string, { concept: string; recall: number; state: string }>();
+    for (const concept of search.concepts) {
+      for (const brain of concept.brains) {
+        if (!best.has(brain.id) || best.get(brain.id)!.recall < brain.recall) best.set(brain.id, { concept: concept.name, recall: brain.recall, state: brain.state });
+      }
+    }
+    return best;
+  }, [search]);
+  const shown = useMemo(() => {
+    if (!entries) return null;
+    if (!matches) return entries;
+    return entries.filter((entry) => matches.has(entry.id)).sort((a, b) => matches.get(b.id)!.recall - matches.get(a.id)!.recall);
+  }, [entries, matches]);
+  const shownIds = (shown ?? []).map((entry) => entry.id).join(",");
   const stages = useRef(new Map<string, HTMLElement>());
   const hovered = useRef<string | null>(null);
 
@@ -40,7 +60,7 @@ export function HubGallery() {
       >
         <Sky />
         <Suspense fallback={null}>
-          <GalleryBrains brains={brains} stages={stages} hovered={hovered} />
+          <GalleryBrains brains={brains} stages={stages} hovered={hovered} shown={shownIds} />
         </Suspense>
       </Canvas>
 
@@ -54,14 +74,40 @@ export function HubGallery() {
             Brains their owners chose to share. Each one is a Relate graph of what a person has learned: brighter means
             better remembered, a white line is a fused connection.
           </p>
-          {entries?.some((entry) => entry.sample) && (
-            <p className="note">These are sample brains made by simulated learners. Publishing your own arrives with the hub server.</p>
+          {live ? (
+            <>
+              <input
+                className="ask"
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Who knows…? Type a concept, e.g. RAG or Transaction"
+                aria-label="Find the brains that know a concept"
+              />
+              {search && (
+                <p className="note">
+                  {search.concepts.length === 0
+                    ? "Nobody here has shared that yet."
+                    : search.concepts
+                        .slice(0, 3)
+                        .map(
+                          (concept) =>
+                            `${concept.name}: ${concept.brains.length} ${concept.brains.length === 1 ? "brain" : "brains"}` +
+                            (concept.leadsTo.length ? `, who went on to ${concept.leadsTo.slice(0, 3).map((next) => next.name).join(", ")}` : ""),
+                        )
+                        .join(" · ")}
+                </p>
+              )}
+              {entries?.some((entry) => entry.sample) && <p className="note">Brains marked sample were made by simulated learners.</p>}
+            </>
+          ) : (
+            entries && <p className="note">No hub is running: these are sample brains made by simulated learners. Start one with npm run hub.</p>
           )}
-          {error && <p className="note">Could not load the shared brains ({error}). Run: npm run hub:samples</p>}
+          {error && <p className="note">Could not load the shared brains ({error}).</p>}
         </header>
 
         <main className="grid">
-          {entries?.map((entry) => (
+          {shown?.map((entry) => (
             <a
               key={entry.id}
               className="card"
@@ -78,8 +124,16 @@ export function HubGallery() {
                 }}
               />
               <div className="meta">
-                <strong>{entry.name}</strong>
+                <strong>
+                  {entry.name}
+                  {entry.sample && <i className="tag">sample</i>}
+                </strong>
                 <span>{entry.tagline}</span>
+                {matches?.has(entry.id) && (
+                  <span className="hit">
+                    {matches.get(entry.id)!.concept} · {matches.get(entry.id)!.state === "exposed" ? "met, not recalled yet" : `recall ${Math.round(matches.get(entry.id)!.recall * 100)}%`}
+                  </span>
+                )}
                 <Domains entry={entry} />
                 <small>
                   {entry.learned} learned · {entry.fused} fused · recall {Math.round(entry.recall * 100)}%

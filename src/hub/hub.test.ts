@@ -165,3 +165,39 @@ test("a new hub starts with the sample brains, marked as samples", () => {
   assert.equal(seedSamples(hub), 0, "a hub that has brains is left alone");
   assert.ok(whoKnows(hub, "transaction").concepts.some((concept) => concept.brains.length >= 2), "samples share concepts across brains");
 });
+
+test("on a public host: health check, per-visitor limits behind a proxy, operator removal", async () => {
+  const hubConn = hubStore();
+  const adminKey = "operator-key-0123456789";
+  const hub = await startHub(hubConn, { port: 0, trustProxy: true, adminKey, publicUrl: "https://hub.example.test" });
+  const base = `http://127.0.0.1:${hub.port}`;
+  const snapshot = buildSnapshot(brain(["Embedding"]), undefined, T0);
+  const post = (name: string, visitor: string) =>
+    fetch(`${base}/api/hub/brains`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": `${visitor}, 10.0.0.1` },
+      body: JSON.stringify({ name, snapshot }),
+    });
+  try {
+    const health = await fetch(`${base}/healthz`);
+    assert.equal(health.status, 200);
+    assert.equal(((await health.json()) as { ok: boolean }).ok, true);
+
+    const first = (await (await post("Spammer 0", "203.0.113.7")).json()) as { url: string };
+    assert.equal(first.url, "https://hub.example.test/hub/spammer-0", "links use the public address");
+    let refused = 0;
+    for (let i = 1; i < 16; i++) if ((await post(`Spammer ${i}`, "203.0.113.7")).status === 429) refused++;
+    assert.ok(refused >= 3, "one visitor is slowed down");
+    assert.equal((await post("Someone Else", "198.51.100.9")).status, 201, "another visitor is not");
+
+    const noKey = await fetch(`${base}/api/hub/brains/someone-else`, { method: "DELETE", headers: { "x-forwarded-for": "192.0.2.1" } });
+    assert.equal(noKey.status, 403);
+    const wrongAdmin = await fetch(`${base}/api/hub/brains/someone-else`, { method: "DELETE", headers: { "x-engram-admin": "operator-key-000000000x", "x-forwarded-for": "192.0.2.2" } });
+    assert.equal(wrongAdmin.status, 403);
+    const operator = await fetch(`${base}/api/hub/brains/someone-else`, { method: "DELETE", headers: { "x-engram-admin": adminKey, "x-forwarded-for": "192.0.2.3" } });
+    assert.equal(operator.status, 200, "the operator can remove a brain without its key");
+    assert.ok(!listBrains(hubConn).some((entry) => entry.id === "someone-else"));
+  } finally {
+    hub.close();
+  }
+});

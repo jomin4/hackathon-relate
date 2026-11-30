@@ -134,7 +134,8 @@ relate --version
 - [x] 공유 허브 화면 1차 (2026-11-30): 우주 배경의 격자 갤러리 `/hub`, 개별 뇌 `/hub/<id>`. 예시 뇌 9개. 19절 참고.
 - [x] 분야 구조와 기록·정리·맥락·재구성 도구 (2026-11-30): 모든 분야 학습자 대상, 빈 뇌에서 시작, 도구 11개, 테스트 27개. 20절 참고.
 - [x] 허브 서버와 게시 (2026-11-30): `npm run hub`, `publish_brain`, `unpublish_brain`, 갤러리 검색. 로컬에서만 확인, 배포는 아직. 21절 참고.
-- [ ] 허브 배포(Render), GitHub 로그인, 세션 두 개 처리, `npx` 설치, CI.
+- [x] Render 배포 준비와 CI (2026-11-30): `render.yaml`, `docs/deploy-render.md`, GitHub Actions. 실제 배포는 사용자가 Render에서 한다. 22절 참고.
+- [ ] 허브 실제 배포(사용자), GitHub 로그인, 세션 두 개 처리, `npx` 설치.
 - [ ] README 작성 (영어), 새 환경에서 재현 확인
 - [ ] 결합 순간 애니메이션, 시간 슬라이더
 - [ ] Relate CLI를 npm 패키지와 같은 버전으로 올리기 (CLI 1.2.0, npm 1.4.0. 설치 스크립트 재실행)
@@ -370,9 +371,10 @@ web/public/brain.glb 뇌 모델
 | `npm run seed` | 백엔드 커리큘럼 팩을 저장소에 적재. 기억 상태는 유지한다. `npm run seed -- backend ai frontend`처럼 팩을 고를 수 있다 |
 | `npm run seed -- --reset` | 저장소를 지우고 빈 뇌로 다시 만들기 (팩 이름을 붙이면 그 팩만 적재) |
 | `npm run hub` | 공유 허브 서버 실행 (http://localhost:4400/hub). 저장소는 `data/hub.local.rl`, 처음 뜰 때 예시 뇌 9개를 넣는다 |
+| `npm run hub:start` | 배포용 허브 실행 명령 (npm 머리말 없이 node로 직접 실행). `render.yaml`이 쓴다 |
 | `npm run hub:samples` | 허브 갤러리용 예시 뇌 9개를 `web/public/hub-data/`에 다시 만든다. 시계가 고정이라 결과가 같다 |
 | `npm run replay` | 저장소를 지우고 모의 학습자의 8주치 학습을 재생해 예시 뇌를 만든다. 도구 호출이 한 줄씩 출력된다 (`-- --quiet`는 요약만) |
-| `npm test` | 테스트 36개 (기억 알고리즘 14, 기록·맥락·재구성·마이그레이션 15, 허브 7) |
+| `npm test` | 테스트 37개 (기억 알고리즘 14, 기록·맥락·재구성·마이그레이션 15, 허브 8) |
 | `npm run web` | 화면 개발 서버 (http://localhost:5173) |
 | `npm run build:web` | 화면 빌드 (`web/dist`, 커밋하지 않는다) |
 | `npm run typecheck` | 서버와 화면의 타입 검사 |
@@ -803,3 +805,40 @@ Claude Code(이 세션)가 에이전트가 되어 사용자의 개인 뇌 `data/
 ### 아직 없는 것
 
 - 뇌 비교 화면(질의는 있음), 학습 경로 가져오기, 갤러리 정렬.
+
+## 22. Render 배포 준비와 CI (2026-11-30)
+
+### 만든 것
+
+- `render.yaml`: Render 블루프린트. 웹 서비스 `engram-hub` 하나, 가장 작은 유료 인스턴스(`0.5c-512mb`), 디스크 1 GB(`/var/data`), 지역 `singapore`, 상태 확인 `/healthz`, CI가 통과한 커밋만 배포(`autoDeployTrigger: checksPass`).
+- `docs/deploy-render.md`: 영어 배포 안내. 비용, 배포 순서, 사용자 쪽 `ENGRAM_HUB_URL` 설정, 운영(관리자 삭제, 백업), 아직 확인하지 못한 것.
+- `.github/workflows/ci.yml`: Ubuntu와 Windows에서 설치·타입 검사·테스트·스모크. 별도 작업 `hub`가 Linux에서 배포와 같은 명령과 환경 변수로 허브를 띄워 `/healthz`를 부른다. 이 PC에는 Linux용 Node가 없어(Docker 꺼짐, WSL에 Node 없음) Linux 확인은 CI가 맡는다.
+
+### 공개 호스트용으로 허브에 추가한 것
+
+| 환경 변수 | 하는 일 |
+|---|---|
+| `ENGRAM_HUB_TRUST_PROXY=1` | 방문자 주소를 `X-Forwarded-For`의 첫 값에서 읽는다. 플랫폼 프록시 뒤에서는 모든 요청이 프록시 주소로 보이기 때문이다 |
+| `ENGRAM_HUB_ADMIN_KEY` | 운영자 키(16자 이상). `x-engram-admin` 헤더로 보내면 소유자 키 없이 뇌를 지울 수 있다. 블루프린트가 자동 생성한다 |
+| `ENGRAM_HUB_SAMPLES=0` | 빈 허브에 예시 뇌를 넣지 않는다 |
+| `RENDER_EXTERNAL_URL` | Render가 주는 공개 주소. `ENGRAM_HUB_PUBLIC_URL`이 없으면 게시 결과의 링크에 쓴다 |
+
+- `/healthz` 추가. 정적 자산에 캐시 헤더(해시가 붙은 파일과 `.glb`는 7일, 페이지는 매번 확인).
+- 쓰기 제한 표가 무한히 커지지 않게 지난 항목을 지운다.
+
+### 확인한 것
+
+- `npm test` 37개 (새 테스트: 상태 확인, 프록시 뒤 방문자별 제한, 운영자 삭제, 공개 주소 링크).
+- 이 PC에서 배포용 명령(`npm run hub:start`)과 환경 변수로 허브를 띄워 상태 확인, 게시, 운영자 삭제, 캐시 헤더를 확인했다 (호스트만 `127.0.0.1`).
+
+### 확인하지 못한 것
+
+- 블루프린트를 실제 Render 계정에 적용해 보지 않았다. 계정과 결제는 사용자의 것이다. 요금제 id와 필드 이름은 Render 블루프린트 문서에서 읽은 값이다.
+- Render의 프록시가 `X-Forwarded-For`를 어떻게 넣는지는 문서에서 찾지 못했다. 첫 값은 방문자가 꾸밀 수 있으므로 쓰기 제한은 약한 방어다.
+- `npm ci`가 Render 빌드에서 개발용 패키지를 설치하는지 문서에 없어, 빌드 명령에 `--include=dev`를 명시했다 (`tsx`, `vite`가 개발용 패키지다).
+
+### 사용자가 할 일
+
+1. Render 대시보드에서 New > Blueprint로 이 저장소를 고른다. 요금제(월 약 $7.25)와 지역을 확인하고 적용한다.
+2. 뜬 주소를 `.mcp.json`의 `ENGRAM_HUB_URL`에 넣고 앱을 다시 시작한다.
+3. 공개 전에 정할 것: GitHub 로그인을 넣을지, 예시 뇌를 둘지.

@@ -15,6 +15,7 @@
     "seed": "tsx src/seed/load.ts",
     "replay": "tsx scripts/replay.ts",
     "hub": "tsx src/hub/server.ts",
+    "hub:start": "node node_modules/tsx/dist/cli.mjs src/hub/server.ts",
     "hub:samples": "tsx scripts/hub-samples.ts",
     "test": "tsx --test src/memory/engine.test.ts src/memory/knowledge.test.ts src/hub/hub.test.ts",
     "web": "vite --config web/vite.config.ts",

@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # The same install the README and the hub deployment use. It also builds the web view.
+      - run: npm ci --include=dev
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run smoke
+
+  hub:
+    name: hub starts the way it is deployed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --include=dev
+      - name: Start the hub with the deployment settings and wait for its health check
+        env:
+          PORT: "10000"
+          ENGRAM_HUB_HOST: 0.0.0.0
+          ENGRAM_HUB_DB: ${{ runner.temp }}/hub.rl
+          ENGRAM_HUB_TRUST_PROXY: "1"
+        run: |
+          npm run hub:start > hub.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:10000/healthz; then echo; break; fi
+            sleep 1
+          done
+          cat hub.log
+          curl -fsS http://127.0.0.1:10000/api/hub/brains | head -c 300; echo
+          curl -fsS -o /dev/null -w "gallery page %{http_code}\n" http://127.0.0.1:10000/hub
+          test -f "$ENGRAM_HUB_DB"

@@ -196,6 +196,22 @@ export function unpublish(conn: Connection, id: string, key: string) {
   return { ok: true as const, id };
 }
 
+/** Removes a brain without its owner's key. For the hub operator only: the server checks the admin key. */
+export function removeBrain(conn: Connection, id: string) {
+  const existing = conn.query("MATCH (b:Brain {id: $id}) RETURN b.id AS id", { id }).rows[0];
+  if (!existing) return { ok: false as const, status: 404, error: "No such shared brain." };
+  conn.begin();
+  try {
+    conn.query("MATCH (m:Member {handle: $id}) OPTIONAL MATCH (m)-[:PUBLISHED]->(b:Brain) DETACH DELETE b, m", { id });
+    conn.query("MATCH (c:SharedConcept) WHERE NOT (c)<-[:KNOWS]-(:Brain) DETACH DELETE c");
+    conn.commit();
+  } catch (error) {
+    conn.rollback();
+    throw error;
+  }
+  return { ok: true as const, id };
+}
+
 export function listBrains(conn: Connection): HubEntry[] {
   return conn
     .query("MATCH (b:Brain) RETURN b.entry AS entry ORDER BY b.sample ASC, b.publishedAt DESC")

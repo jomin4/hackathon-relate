@@ -9,14 +9,23 @@
 //   DELETE /api/hub/brains/<id>         unpublish, header x-engram-key
 //   GET    /api/hub/search?q=           who knows this concept, and what they learned next
 //   GET    /api/hub/compare?a=&b=       what two brains share
+//   GET    /healthz                     for the hosting platform's health check
 // and the built web view (the gallery is at /hub).
+//
+// On a public host (see docs/deploy-render.md):
+//   ENGRAM_HUB_HOST=0.0.0.0        listen on every interface (the default is loopback)
+//   ENGRAM_HUB_PUBLIC_URL          the address people use; links in publish results use it
+//   ENGRAM_HUB_TRUST_PROXY=1       take the visitor's address from X-Forwarded-For
+//   ENGRAM_HUB_ADMIN_KEY           lets the operator remove any brain (header x-engram-admin)
+//   ENGRAM_HUB_SAMPLES=0           do not load the sample brains into an empty hub
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import { dirname, extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Connection } from "@relate/relate";
 import { openStore } from "../graph/db.js";
-import { LIMITS, compare, ensureHubSchema, hubStats, listBrains, publish, readBrain, unpublish, whoKnows } from "./store.js";
+import { timingSafeEqual } from "node:crypto";
+import { LIMITS, compare, ensureHubSchema, hubStats, listBrains, publish, readBrain, removeBrain, unpublish, whoKnows } from "./store.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const webDist = join(root, "web", "dist");
@@ -47,7 +56,7 @@ export function seedSamples(conn: Connection) {
 }
 
 function send(res: ServerResponse, status: number, body: unknown) {
-  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" });
   res.end(JSON.stringify(body));
 }
 
@@ -78,11 +87,32 @@ function readBody(req: IncomingMessage): Promise<unknown> {
 /** At most this many writes per address per minute. A shared space needs a floor against flooding. */
 const WRITES_PER_MINUTE = 12;
 
-export function startHub(conn: Connection, options: { port?: number; host?: string; publicUrl?: string } = {}) {
+export type HubOptions = {
+  port?: number;
+  host?: string;
+  publicUrl?: string;
+  /** Behind a platform's proxy every request comes from the proxy; the visitor is in X-Forwarded-For. */
+  trustProxy?: boolean;
+  /** When set, a request carrying it in x-engram-admin may remove any brain. */
+  adminKey?: string;
+};
+
+export function startHub(conn: Connection, options: HubOptions = {}) {
   const writes = new Map<string, { count: number; reset: number }>();
+  const visitor = (req: IncomingMessage) => {
+    const forwarded = options.trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() : "";
+    return forwarded || req.socket.remoteAddress || "unknown";
+  };
+  const isAdmin = (req: IncomingMessage) => {
+    const given = Buffer.from(String(req.headers["x-engram-admin"] ?? ""));
+    const wanted = Buffer.from(options.adminKey ?? "");
+    return wanted.length >= 16 && given.length === wanted.length && timingSafeEqual(given, wanted);
+  };
   const allowed = (req: IncomingMessage) => {
-    const address = req.socket.remoteAddress ?? "unknown";
+    const address = visitor(req);
     const now = Date.now();
+    // Forget addresses whose minute has passed, so the table cannot grow without bound.
+    if (writes.size > 5000) for (const [key, slot] of writes) if (slot.reset < now) writes.delete(key);
     const slot = writes.get(address);
     if (!slot || slot.reset < now) {
       writes.set(address, { count: 1, reset: now + 60_000 });
@@ -96,6 +126,7 @@ export function startHub(conn: Connection, options: { port?: number; host?: stri
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
     try {
+      if (path === "/healthz") return send(res, 200, { ok: true, ...hubStats(conn) });
       if (path === "/api/hub/brains" && req.method === "GET") return send(res, 200, listBrains(conn));
       if (path === "/api/hub/stats" && req.method === "GET") return send(res, 200, hubStats(conn));
       if (path === "/api/hub/search" && req.method === "GET") return send(res, 200, whoKnows(conn, url.searchParams.get("q") ?? ""));
@@ -120,7 +151,9 @@ export function startHub(conn: Connection, options: { port?: number; host?: stri
       }
       if (one && req.method === "DELETE") {
         if (!allowed(req)) return send(res, 429, { error: "Too many requests. Try again in a minute." });
-        const result = unpublish(conn, decodeURIComponent(one[1]), String(req.headers["x-engram-key"] ?? ""));
+        const result = isAdmin(req)
+          ? removeBrain(conn, decodeURIComponent(one[1]))
+          : unpublish(conn, decodeURIComponent(one[1]), String(req.headers["x-engram-key"] ?? ""));
         return result.ok ? send(res, 200, { id: result.id, removed: true }) : send(res, result.status, { error: result.error });
       }
       if (path.startsWith("/api/")) return send(res, 404, { error: "Not found." });
@@ -143,7 +176,13 @@ export function startHub(conn: Connection, options: { port?: number; host?: stri
       res.end("The view is not built. Run: npm run build:web\n");
       return;
     }
-    res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" });
+    // Built assets carry a hash in their name and never change; the page itself must stay fresh.
+    const lasting = file.startsWith(join(webDist, "assets")) || file.endsWith(".glb");
+    res.writeHead(200, {
+      "content-type": TYPES[extname(file)] ?? "application/octet-stream",
+      "cache-control": lasting ? "public, max-age=604800" : "no-cache",
+      "x-content-type-options": "nosniff",
+    });
     res.end(readFileSync(file));
   });
 
@@ -160,7 +199,7 @@ export function startHub(conn: Connection, options: { port?: number; host?: stri
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const { db, conn, path } = openStore(process.env.ENGRAM_HUB_DB ?? "data/hub.local.rl");
   ensureHubSchema(conn);
-  const seeded = seedSamples(conn);
+  const seeded = process.env.ENGRAM_HUB_SAMPLES === "0" ? 0 : seedSamples(conn);
   db.checkpoint();
   const stop = () => {
     db.checkpoint();
@@ -168,19 +207,21 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
-  // Checkpoint after writes settle, so a crash loses little.
+  // Checkpoint regularly, so a crash or a restart of the host loses little.
   setInterval(() => db.checkpoint(), 30_000).unref();
 
-  // HOST=0.0.0.0 on a hosting platform; loopback by default so a laptop does not expose it.
+  // Loopback by default, so a laptop does not expose the hub. A hosting platform sets the host.
   const hub = await startHub(conn, {
     port: Number(process.env.PORT ?? process.env.ENGRAM_HUB_PORT ?? 4400),
     host: process.env.ENGRAM_HUB_HOST ?? "127.0.0.1",
-    publicUrl: process.env.ENGRAM_HUB_PUBLIC_URL,
+    publicUrl: (process.env.ENGRAM_HUB_PUBLIC_URL ?? process.env.RENDER_EXTERNAL_URL)?.replace(/\/+$/, "") || undefined,
+    trustProxy: process.env.ENGRAM_HUB_TRUST_PROXY === "1",
+    adminKey: process.env.ENGRAM_HUB_ADMIN_KEY,
   });
   const stats = hubStats(conn);
   console.log(`hub: store ${path}`);
   if (seeded) console.log(`hub: loaded ${seeded} sample brains`);
   console.log(`hub: ${stats.brains} brains, ${stats.sharedConcepts} shared concepts`);
-  console.log(`hub: http://localhost:${hub.port}/hub`);
+  console.log(`hub: listening on ${process.env.ENGRAM_HUB_HOST ?? "127.0.0.1"}:${hub.port}, gallery at /hub`);
   if (!existsSync(join(webDist, "index.html"))) console.log("hub: the view is not built. Run: npm run build:web");
 }

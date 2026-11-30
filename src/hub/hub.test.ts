@@ -142,7 +142,7 @@ test("over HTTP: publish from a brain, read it back, update it, remove it", asyn
     assert.equal(listBrains(hubConn).length, 0);
     assert.equal((await unpublishBrain(":memory:")).ok, false, "nothing left to remove");
   } finally {
-    hub.close();
+    await hub.close();
     delete process.env.ENGRAM_HUB_URL;
   }
 });
@@ -198,6 +198,6 @@ test("on a public host: health check, per-visitor limits behind a proxy, operato
     assert.equal(operator.status, 200, "the operator can remove a brain without its key");
     assert.ok(!listBrains(hubConn).some((entry) => entry.id === "someone-else"));
   } finally {
-    hub.close();
+    await hub.close();
   }
 });

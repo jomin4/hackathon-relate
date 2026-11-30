@@ -186,11 +186,18 @@ export function startHub(conn: Connection, options: HubOptions = {}) {
     res.end(readFileSync(file));
   });
 
-  return new Promise<{ port: number; close: () => void }>((done, fail) => {
+  // Stops listening and drops idle keep-alive connections, so nothing is left open at exit.
+  const close = () =>
+    new Promise<void>((closed) => {
+      server.close(() => closed());
+      server.closeAllConnections();
+    });
+
+  return new Promise<{ port: number; close: () => Promise<void> }>((done, fail) => {
     server.on("error", fail);
     server.listen(options.port ?? 4400, options.host ?? "127.0.0.1", () => {
       const address = server.address();
-      done({ port: typeof address === "object" && address ? address.port : (options.port ?? 4400), close: () => server.close() });
+      done({ port: typeof address === "object" && address ? address.port : (options.port ?? 4400), close });
     });
   });
 }

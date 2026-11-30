@@ -238,3 +238,35 @@ test("a store from the first schema is migrated: regions become topics of Backen
   assert.equal(Number(conn.query("MATCH (r:Region) RETURN count(r) AS n").rows[0].n), 0);
   assert.equal(migrate(conn), 2, "a second start finds the current version and changes nothing");
 });
+
+test("recall_context leaves out concepts that only share a passing word, and finds plural forms", () => {
+  const ctx = emptyBrain();
+  addCurriculum(ctx.conn, "backend");
+  const result = recallContext(ctx, { task: "add retries to the call between two services on the server" }, T0);
+  assert.ok(result.ok);
+  const names = result.concepts.map((c) => c.name);
+  assert.ok(names.includes("Retry with backoff"), `"retries" finds "Retry": ${names.join(", ")}`);
+  assert.ok(!names.includes("SQL joins"), "a concept that only shares the word 'on' is not returned");
+});
+
+test("remember reports a likely duplicate, but not siblings or names that share one common word", () => {
+  const ctx = emptyBrain();
+  addCurriculum(ctx.conn, "backend");
+  const result = remember(
+    ctx,
+    {
+      domain: "AI",
+      concepts: [
+        { name: "Model Context Protocol", summary: "A standard way for an agent to call tools on a server." },
+        { name: "MCP tool", summary: "A function a server exposes." },
+        { name: "MCP prompt", summary: "A ready-made instruction a server offers." },
+        { name: "Row lock", summary: "Blocking other writers of a row." },
+      ],
+    },
+    T0,
+  );
+  assert.ok(result.ok);
+  if (!result.ok) return;
+  const flagged = (result.possibleDuplicates ?? []).map((entry) => entry.name);
+  assert.deepEqual(flagged, ["Row lock"], "only the concept that resembles Row locking is flagged");
+});

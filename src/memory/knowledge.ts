@@ -94,12 +94,24 @@ export function remember(ctx: Context, input: RememberInput, now = new Date()) {
         reused.push({ id: existing.id, name: existing.name, domain: existing.domain, topic: existing.topic, state: existing.state });
         continue;
       }
-      const lookalikes = suggest(conn, concept.name).slice(0, 3);
+      // A lookalike shares at least half of the new name's words: "Similarity search" for "Vector search",
+      // but not "Relational model" for "Model Context Protocol".
+      const words = significant(concept.name).filter((word) => word.length >= 3);
+      const lookalikes = suggest(conn, concept.name).filter((other) => {
+        const theirs = new Set(significant(String(other.name)));
+        return words.length > 0 && words.filter((word) => theirs.has(word)).length / words.length >= 0.5;
+      });
       const id = createConcept(ctx, { name: concept.name, summary: clip(concept.summary.trim(), MAX_SUMMARY), domain: domain.name, topic: topic.name });
       batch.set(keyOf(concept.name), id);
       created.push({ id, name: concept.name.trim() });
       if (lookalikes.length) similar.push({ name: concept.name.trim(), alreadyThere: lookalikes });
     }
+
+    // Concepts created together in this call are siblings, not duplicates of each other.
+    const fresh = new Set(created.map((concept) => concept.id));
+    const duplicates = similar
+      .map((entry) => ({ ...entry, alreadyThere: (entry.alreadyThere as { id: unknown }[]).filter((other) => !fresh.has(String(other.id))) }))
+      .filter((entry) => entry.alreadyThere.length > 0);
 
     // 2. Prerequisites: a reference may name a concept of this call or one already in the brain.
     const unresolved: string[] = [];
@@ -130,8 +142,8 @@ export function remember(ctx: Context, input: RememberInput, now = new Date()) {
       project: ctx.project ?? null,
       ...(unresolved.length ? { unresolvedPrerequisites: unresolved } : {}),
       ...(loops.length ? { skippedBecauseOfLoop: loops } : {}),
-      ...(similar.length
-        ? { possibleDuplicates: similar, hint: "If a new concept is the same as one already there, merge them with reorganize." }
+      ...(duplicates.length
+        ? { possibleDuplicates: duplicates, hint: "If a new concept is the same as one already there, merge them with reorganize." }
         : {}),
       next: "These are faint nodes now. They become memory when the developer recalls them: call next_question.",
     };
@@ -142,12 +154,32 @@ export function remember(ctx: Context, input: RememberInput, now = new Date()) {
 // recall_context
 // ---------------------------------------------------------------------------------------
 
-const STOP = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "how", "what", "why", "are", "was", "use", "using", "add", "make"]);
+const STOP = new Set(
+  ("the and for with that this from into how what why are was use using add make on in of to is it or by as at an be " +
+    "between when does do my our we its same keeps keep have has can will should about over under then than them they").split(" "),
+);
 
-/** Words worth searching for. Works for any script: letters and digits are kept, the rest splits. */
-function terms(text: string) {
-  return [...new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 2 && !STOP.has(word)))].slice(0, 16);
+/** Words that carry meaning. Works for any script: letters and digits are kept, the rest splits. */
+function significant(text: string) {
+  return [...new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 2 && !STOP.has(word)))];
 }
+
+/** The index does not stem, so "retries" would miss "Retry". Add the plain English base forms. */
+function stems(word: string) {
+  const forms = [word];
+  if (!/^[a-z]+$/.test(word)) return forms;
+  if (word.endsWith("ies") && word.length > 4) forms.push(`${word.slice(0, -3)}y`);
+  else if (word.endsWith("es") && word.length > 4) forms.push(word.slice(0, -2), word.slice(0, -1));
+  else if (word.endsWith("s") && !word.endsWith("ss") && word.length > 3) forms.push(word.slice(0, -1));
+  if (word.endsWith("ing") && word.length > 5) forms.push(word.slice(0, -3));
+  if (word.endsWith("ed") && word.length > 4) forms.push(word.slice(0, -2));
+  return forms;
+}
+
+const terms = (text: string) => [...new Set(significant(text).slice(0, 16).flatMap(stems))];
+
+/** A hit far weaker than the best one matched on a passing word, not on the subject. */
+const RELEVANT_SHARE = 0.4;
 
 function searchIds(ctx: Context, index: "concept_text" | "note_text", query: string, limit: number) {
   const cypher =
@@ -191,7 +223,12 @@ export function recallContext(ctx: Context, input: { task: string; project?: str
     ).rows;
     for (const row of rows) scores.set(String(row.id), 0.1);
   }
-  const ids = [...scores].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([id]) => id);
+  const best = Math.max(0, ...scores.values());
+  const ids = [...scores]
+    .filter(([, score]) => score >= best * RELEVANT_SHARE)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([id]) => id);
   if (ids.length === 0) {
     return {
       ok: true as const,

@@ -19,33 +19,52 @@ export type HubEntry = {
   domains: { name: string; color: string; concepts: number; learned: number }[];
 };
 
-// Until the hub server exists, shared brains are static snapshots (npm run hub:samples).
-const BASE = "/hub-data";
+// Shared brains come from the hub (through /api/hub on this origin). Where no hub answers,
+// the page falls back to the sample snapshots that ship with the view.
+const HUB = "/api/hub";
+const SAMPLES = "/hub-data";
 
-function useJson<T>(url: string | null) {
+async function getJson<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return (await response.json()) as T;
+}
+
+/** Tries the hub first, then the bundled samples. `live` says which one answered. */
+async function fromHub<T>(hubPath: string, samplePath: string): Promise<{ value: T; live: boolean }> {
+  try {
+    return { value: await getJson<T>(`${HUB}${hubPath}`), live: true };
+  } catch {
+    return { value: await getJson<T>(`${SAMPLES}${samplePath}`), live: false };
+  }
+}
+
+function useLoaded<T>(load: () => Promise<{ value: T; live: boolean }>, key: string) {
   const [data, setData] = useState<T | null>(null);
+  const [live, setLive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (!url) return;
     let stopped = false;
     setData(null);
     setError(null);
-    fetch(url)
-      .then((response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json() as Promise<T>;
+    load()
+      .then((loaded) => {
+        if (stopped) return;
+        setData(loaded.value);
+        setLive(loaded.live);
       })
-      .then((value) => !stopped && setData(value))
       .catch((cause: Error) => !stopped && setError(cause.message));
     return () => {
       stopped = true;
     };
-  }, [url]);
-  return { data, error };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return { data, live, error };
 }
 
-export const useHubIndex = () => useJson<HubEntry[]>(`${BASE}/index.json`);
-export const useHubBrain = (id: string | null) => useJson<BrainState>(id ? `${BASE}/${encodeURIComponent(id)}.json` : null);
+export const useHubIndex = () => useLoaded(() => fromHub<HubEntry[]>("/brains", "/index.json"), "index");
+export const useHubBrain = (id: string) =>
+  useLoaded(() => fromHub<BrainState>(`/brains/${encodeURIComponent(id)}`, `/${encodeURIComponent(id)}.json`), id);
 
 /** All the brains of the gallery, keyed by id, as they finish loading. */
 export function useHubBrains(entries: HubEntry[] | null) {
@@ -54,9 +73,9 @@ export function useHubBrains(entries: HubEntry[] | null) {
     if (!entries) return;
     let stopped = false;
     for (const entry of entries) {
-      fetch(`${BASE}/${encodeURIComponent(entry.id)}.json`)
-        .then((response) => (response.ok ? (response.json() as Promise<BrainState>) : Promise.reject(new Error(String(response.status)))))
-        .then((state) => !stopped && setBrains((current) => ({ ...current, [entry.id]: state })))
+      const id = encodeURIComponent(entry.id);
+      fromHub<BrainState>(`/brains/${id}`, `/${id}.json`)
+        .then((loaded) => !stopped && setBrains((current) => ({ ...current, [entry.id]: loaded.value })))
         .catch(() => {}); // a brain that fails to load leaves its cell empty
     }
     return () => {
@@ -64,6 +83,38 @@ export function useHubBrains(entries: HubEntry[] | null) {
     };
   }, [entries]);
   return brains;
+}
+
+/** "Who knows this?": the answer of the hub's graph for a concept name. */
+export type HubSearch = {
+  query: string;
+  concepts: {
+    name: string;
+    brains: { id: string; name: string; state: string; recall: number }[];
+    leadsTo: { name: string; brains: number }[];
+  }[];
+};
+
+export function useHubSearch(query: string) {
+  const [result, setResult] = useState<HubSearch | null>(null);
+  useEffect(() => {
+    const text = query.trim();
+    if (text.length < 2) {
+      setResult(null);
+      return;
+    }
+    let stopped = false;
+    const timer = setTimeout(() => {
+      getJson<HubSearch>(`${HUB}/search?q=${encodeURIComponent(text)}`)
+        .then((value) => !stopped && setResult(value))
+        .catch(() => !stopped && setResult(null));
+    }, 250);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [query]);
+  return result;
 }
 
 /** Client-side navigation: the page is one bundle, the path picks the screen. */

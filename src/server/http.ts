@@ -28,9 +28,29 @@ export const viewIsBuilt = () => existsSync(join(webDist, "index.html"));
  * Serves the brain state to the 3D view, and the built view itself when web/dist exists.
  * Binds to loopback only. Resolves with the port it listens on, or null if none was free.
  */
-export function startHttp(conn: Connection, port: number = Number(process.env.ENGRAM_PORT ?? DEFAULT_PORT)): Promise<number | null> {
+export function startHttp(conn: Connection, port: number = Number(process.env.ENGRAM_PORT ?? DEFAULT_PORT), hub?: string): Promise<number | null> {
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
+
+    // The "Shared brains" pages of this view read the hub through here, so the browser needs
+    // no cross-origin access. Read-only: publishing goes through the publish_brain tool.
+    if (url.pathname.startsWith("/api/hub/")) {
+      if (!hub || req.method !== "GET") {
+        res.writeHead(hub ? 405 : 404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: hub ? "Read-only." : "No hub is configured." }));
+        return;
+      }
+      fetch(`${hub}${url.pathname}${url.search}`, { signal: AbortSignal.timeout(10_000) })
+        .then(async (upstream) => {
+          res.writeHead(upstream.status, { "content-type": "application/json", "cache-control": "no-store" });
+          res.end(await upstream.text());
+        })
+        .catch(() => {
+          res.writeHead(502, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "The hub did not answer." }));
+        });
+      return;
+    }
 
     if (url.pathname === "/api/brain") {
       const atParam = url.searchParams.get("at");

@@ -210,19 +210,22 @@ export function GalleryBrains({
   brains,
   stages,
   hovered,
+  shown,
 }: {
   brains: Record<string, BrainState>;
   stages: RefObject<Map<string, HTMLElement>>;
   hovered: RefObject<string | null>;
+  /** The ids on the page now. A change re-renders this list, so brains follow the cards that came or went. */
+  shown: string;
 }) {
   const model = useBrainModel();
   const reference = useMemo(() => model.clone(true), [model]);
   return (
     <>
       {Object.entries(brains).map(([id, state]) => {
-        const stage = stages.current.get(id);
+        const stage = shown.split(",").includes(id) ? stages.current.get(id) : undefined;
         return stage ? (
-          <MiniBrain key={id} state={state} model={model} reference={reference} stage={stage} active={() => hovered.current === id} />
+          <MiniBrain key={`${id}@${state.at}`} state={state} model={model} reference={reference} stage={stage} active={() => hovered.current === id} />
         ) : null;
       })}
     </>

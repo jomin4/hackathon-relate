@@ -1,0 +1,30 @@
+# Render Blueprint for the Engram hub: the shared space where people publish their brains.
+# How to use it, what it costs and what to check first: docs/deploy-render.md
+#
+# The hub keeps its graph in a Relate file, so it needs a persistent disk. Render attaches
+# disks to paid instances only, and a service with a disk restarts with a short gap on deploy.
+services:
+  - type: web
+    name: engram-hub
+    runtime: node
+    plan: 0.5c-512mb
+    region: singapore
+    buildCommand: npm ci --include=dev
+    startCommand: npm run hub:start
+    healthCheckPath: /healthz
+    autoDeployTrigger: checksPass
+    disk:
+      name: hub-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.1
+      - key: ENGRAM_HUB_HOST
+        value: 0.0.0.0
+      - key: ENGRAM_HUB_DB
+        value: /var/data/hub.rl
+      - key: ENGRAM_HUB_TRUST_PROXY
+        value: "1"
+      - key: ENGRAM_HUB_ADMIN_KEY
+        generateValue: true

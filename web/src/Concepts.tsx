@@ -165,6 +165,7 @@ export function Concepts({ brain, state, focus }: { brain: THREE.Object3D; state
               {hoveredNode.stability !== null && ` · recall ${Math.round(hoveredNode.retrievability * 100)}%`}
             </span>
             <em>{hoveredNode.summary}</em>
+            {(hoveredNode.misconceptions ?? 0) > 0 && <span>{hoveredNode.misconceptions} open misconception(s)</span>}
           </div>
         </Html>
       )}

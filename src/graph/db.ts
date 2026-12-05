@@ -24,3 +24,13 @@ export function openStore(requested: string = process.env.ENGRAM_DB ?? DEFAULT_S
   const db = Database.open(path);
   return { db, conn: db.connect(), path };
 }
+
+/**
+ * Open a store for reading only. Any number of readers may open a store, also while the
+ * server holds it for writing. A reader sees the store as of the last checkpoint.
+ */
+export function openReadOnly(requested: string) {
+  const path = resolveStore(requested);
+  const db = Database.open(path, { readOnly: true });
+  return { db, conn: db.connect(), path };
+}

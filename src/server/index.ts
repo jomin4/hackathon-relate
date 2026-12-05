@@ -3,7 +3,7 @@
 //   npm run view   the view API over HTTP only (no agent needed)
 //   npm run view -- data/other.rl --open   view another brain file and open the browser
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, renameSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -14,6 +14,7 @@ import { SCHEMA_VERSION, ensureSchema, storedVersion } from "../graph/schema.js"
 import { findGap, logExposure, newContext, nextQuestion, recordAnswer } from "../memory/engine.js";
 import type { Grade } from "../memory/fsrs.js";
 import { recallContext, remember, reorganize, summarizeSession } from "../memory/knowledge.js";
+import { readDigest } from "../hooks/digest.js";
 import { hubUrl, publishBrain, readReceipt, unpublishBrain } from "../memory/publish.js";
 import { addCurriculum } from "../seed/curriculum.js";
 import { PACKS } from "../seed/packs.js";
@@ -56,8 +57,11 @@ if (safetyCopy) {
 ensureSchema(conn);
 // A new store is an empty brain. Concepts arrive through remember, log_exposure or add_curriculum.
 
+// Where this server can be reached, written next to the brain so the hooks can find it.
+const runtimeFile = path === ":memory:" ? null : `${path}.server.json`;
 const shutdown = () => {
   db.checkpoint();
+  if (runtimeFile) rmSync(runtimeFile, { force: true });
   process.exit(0);
 };
 process.on("SIGINT", shutdown);
@@ -66,6 +70,7 @@ process.on("SIGTERM", shutdown);
 // stdout carries the MCP protocol. Log to stderr only.
 console.error(`engram: store ${path}`);
 const port = await startHttp(conn, undefined, hubUrl());
+if (runtimeFile && port !== null) writeFileSync(runtimeFile, JSON.stringify({ port, pid: process.pid, startedAt: new Date().toISOString() }));
 
 /** Opens the default browser. Never throws: on failure the URL is still returned to the caller. */
 function openBrowser(url: string) {
@@ -107,7 +112,7 @@ if (!viewOnly) {
         "- Start of a session: call brain_state to see the fields and what is fading.",
         "- Right after you explain one concept in passing: call log_exposure.",
         "- They want to practise, or at a natural pause: call next_question, ask the question it describes, wait for their answer, then call record_answer with an honest grade.",
-        "- After a wrong answer: call find_gap and go back to the weakest prerequisite it names.",
+        "- After a wrong answer: call find_gap and go back to the weakest prerequisite it names. If the answer showed a wrong belief, pass it as misconception.",
         "- They ask to see their brain: call open_brain.",
         "- They ask to tidy up, or remember reports possible duplicates: call reorganize.",
         "- They want a ready-made path to study: call add_curriculum.",
@@ -118,7 +123,8 @@ if (!viewOnly) {
         "- Reading an explanation does not strengthen memory. Only recalling does, so ask before you tell.",
         "- Pass project (the repository or folder name) to remember and recall_context when you work in a codebase, so knowledge is linked to where it was used.",
         "- Record only what was actually discussed. Do not pad the brain with concepts the developer did not meet.",
-        "- After record_answer, tell the developer what changed: credited prerequisites and fused connections.",
+        "- Grade with a rubric: fix two to four key points before you read the answer, mark each met or not, and let the server derive the grade.",
+        "- After record_answer, tell the developer what changed: missed points, credited prerequisites and fused connections.",
       ].join("\n"),
     },
   );
@@ -158,6 +164,7 @@ if (!viewOnly) {
       const learned = concepts.filter((concept) => concept.state === "learning" || concept.state === "consolidated");
       const fading = learned.filter((concept) => concept.recall < DUE_BELOW);
       const shared = readReceipt(path);
+      const digest = readDigest(conn);
       const wanted = area?.trim().toLowerCase();
       const inArea = (concept: (typeof concepts)[number]) => concept.domain.toLowerCase() === wanted || concept.topic.toLowerCase() === wanted;
       if (wanted && !concepts.some(inArea)) {
@@ -171,6 +178,8 @@ if (!viewOnly) {
         fused: connections.filter((edge) => edge.fused).length,
         states: "new = never met, exposed = recorded or explained but never recalled, learning, consolidated = stable for 3+ weeks",
         shared: shared ? { as: shared.name, url: shared.url, at: shared.publishedAt } : null,
+        habit: { streakDays: digest.streak, answeredToday: digest.reviewedToday, daysSinceLastAnswer: digest.daysSinceLastReview, dueWithinThreeDays: digest.dueSoon },
+        openMisconceptions: digest.misconceptions,
         domains: state.domains.map((domain) => ({
           name: domain.name,
           lobe: domain.lobe,
@@ -213,6 +222,8 @@ if (!viewOnly) {
               name: z.string().describe("Short canonical name, e.g. 'Vector search'."),
               summary: z.string().describe("One sentence that defines it."),
               requires: z.array(z.string()).optional().describe("Names or ids of the concepts it builds on."),
+              question: z.string().optional().describe("One question that tests recall of this concept. Kept for the first review."),
+              key_points: z.array(z.string()).max(6).optional().describe("Two to four things a good answer to that question contains."),
             }),
           )
           .min(1)
@@ -412,7 +423,9 @@ if (!viewOnly) {
         "Ask the graph what to quiz the developer on now. It picks a fading concept, preferring the one whose recall " +
         "also refreshes the most fading prerequisites; then a recorded-but-untested concept; then a new concept " +
         "whose prerequisites are all solid. Returns the concept, the reason, and how to grade. You write the " +
-        "question yourself. Do not give the answer before the developer replies.",
+        "question yourself unless a stored one is returned; then use it and its key points as the rubric. Also returns " +
+        "the key points missed last time and any open misconception to probe. Do not give the answer before the " +
+        "developer replies.",
       inputSchema: { area: z.string().optional().describe(`Limit to one domain or topic. ${AREA}`) },
     },
     async (input) => reply(nextQuestion(ctx, input)),
@@ -423,29 +436,45 @@ if (!viewOnly) {
     {
       title: "Record an answer",
       description:
-        "Call after the developer answered a question about a concept. Updates that concept's memory, passes partial " +
-        "credit to its already-learned prerequisites, and strengthens connections between concepts recalled together; " +
-        "a connection that passes the threshold fuses into long-term memory. Grade honestly: 1 = could not recall, " +
-        "2 = recalled with real difficulty or gaps, 3 = recalled correctly, 4 = recalled instantly and fully. " +
-        "You do not set memory values; the server computes them.",
+        "Call after the developer answered a question about a concept. Pass the rubric you fixed before reading the " +
+        "answer as points: two to four things a good answer contains, each marked met true or false. The server " +
+        "derives the grade from the points (all met = 3, all met with a hint or at least half = 2, fewer = 1), " +
+        "updates the concept's memory, passes partial credit to learned prerequisites, strengthens connections " +
+        "between concepts recalled together, and keeps the question for next time. rating is optional with points: " +
+        "it can lower the grade, or lift a clean 3 to 4 when the recall was instant. If the answer shows a wrong " +
+        "belief, pass it as misconception so it is addressed at the next review. You do not set memory values.",
       inputSchema: {
         concept: z.string().describe("Concept id or name that the question was about."),
-        rating: z.number().int().min(1).max(4).describe("1 forgot, 2 hard, 3 good, 4 easy."),
-        question: z.string().optional().describe("The question you asked."),
+        question: z.string().optional().describe("The question you asked. Kept with its key points for next time."),
         answer: z.string().optional().describe("The developer's answer, shortened."),
-        also_recalled: z
-          .array(z.string())
+        points: z
+          .array(z.object({ point: z.string().describe("One thing a good answer contains."), met: z.boolean().describe("Was it in the answer?") }))
+          .max(6)
           .optional()
-          .describe("Ids of other concepts the developer correctly used in the same answer."),
+          .describe("The rubric, checked point by point. Fix the points before you read the answer."),
+        hints: z.number().int().min(0).optional().describe("How many hints the developer needed."),
+        rating: z.number().int().min(1).max(4).optional().describe("Without points: 1 forgot, 2 hard, 3 good, 4 easy. With points: only to lower the grade, or 4 for instant full recall."),
+        misconception: z
+          .object({
+            belief: z.string().describe("The wrong belief, as a short statement, e.g. 'a missing resource returns 403'."),
+            correction: z.string().optional().describe("What is true instead, in one sentence."),
+          })
+          .optional(),
+        resolved: z.array(z.string()).optional().describe("Ids or texts of open misconceptions this answer shows are corrected."),
+        also_recalled: z.array(z.string()).optional().describe("Ids of other concepts the developer correctly used in the same answer."),
       },
     },
     async (input) =>
       reply(
         recordAnswer(ctx, {
           concept: input.concept,
-          rating: input.rating as Grade,
+          rating: input.rating as Grade | undefined,
           question: input.question,
           answer: input.answer,
+          points: input.points,
+          hints: input.hints,
+          misconception: input.misconception,
+          resolved: input.resolved,
           alsoRecalled: input.also_recalled,
         }),
       ),

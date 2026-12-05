@@ -4,6 +4,7 @@ import { dirname, extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Connection } from "@relate/relate";
 import { readBrainState } from "../graph/brainState.js";
+import { digestText, readDigest } from "../hooks/digest.js";
 
 const webDist = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 
@@ -29,6 +30,11 @@ export const viewIsBuilt = () => existsSync(join(webDist, "index.html"));
  * Binds to loopback only. Resolves with the port it listens on, or null if none was free.
  */
 export function startHttp(conn: Connection, port: number = Number(process.env.ENGRAM_PORT ?? DEFAULT_PORT), hub?: string): Promise<number | null> {
+  return startHttpServer(conn, port, hub).then((started) => started?.port ?? null);
+}
+
+/** The same server, with a way to stop it. */
+export function startHttpServer(conn: Connection, port: number, hub?: string): Promise<{ port: number; close: () => Promise<void> } | null> {
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
 
@@ -49,6 +55,20 @@ export function startHttp(conn: Connection, port: number = Number(process.env.EN
           res.writeHead(502, { "content-type": "application/json" });
           res.end(JSON.stringify({ error: "The hub did not answer." }));
         });
+      return;
+    }
+
+    // What the Claude Code hooks need. They cannot open the store themselves while this
+    // process holds it for writing, so they ask here.
+    if (url.pathname === "/api/hook/state") {
+      try {
+        const recorded = Number(conn.query("MATCH (n) WHERE n:Exposure OR n:Review RETURN count(n) AS n").rows[0].n);
+        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        res.end(JSON.stringify({ digest: digestText(readDigest(conn)), recorded }));
+      } catch (error) {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: String((error as Error).message) }));
+      }
       return;
     }
 
@@ -100,7 +120,14 @@ export function startHttp(conn: Connection, port: number = Number(process.env.EN
       const address = server.address();
       const actual = typeof address === "object" && address ? address.port : port;
       console.error(`engram: view on http://localhost:${actual}`);
-      done(actual);
+      done({
+        port: actual,
+        close: () =>
+          new Promise<void>((closed) => {
+            server.close(() => closed());
+            server.closeAllConnections();
+          }),
+      });
     });
     listen();
   });

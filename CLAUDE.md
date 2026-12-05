@@ -135,7 +135,8 @@ relate --version
 - [x] 분야 구조와 기록·정리·맥락·재구성 도구 (2026-11-30): 모든 분야 학습자 대상, 빈 뇌에서 시작, 도구 11개, 테스트 27개. 20절 참고.
 - [x] 허브 서버와 게시 (2026-11-30): `npm run hub`, `publish_brain`, `unpublish_brain`, 갤러리 검색. 로컬에서만 확인, 배포는 아직. 21절 참고.
 - [x] Render 배포 준비와 CI (2026-11-30): `render.yaml`, `docs/deploy-render.md`, GitHub Actions. 실제 배포는 사용자가 Render에서 한다. 22절 참고.
-- [ ] 허브 실제 배포(사용자), GitHub 로그인, 세션 두 개 처리, `npx` 설치.
+- [x] 기능 조사 1순위 (2026-12-05): 채점 기준과 저장된 질문, 오개념 추적, 세션 시작 요약 훅, 자동 수집 훅. 테스트 47개. 23절 참고.
+- [ ] 훅을 실제 세션에서 확인 (설치는 사용자 승인 후), 허브 실제 배포(사용자), GitHub 로그인, 세션 두 개 처리, `npx` 설치.
 - [ ] README 작성 (영어), 새 환경에서 재현 확인
 - [ ] 결합 순간 애니메이션, 시간 슬라이더
 - [ ] Relate CLI를 npm 패키지와 같은 버전으로 올리기 (CLI 1.2.0, npm 1.4.0. 설치 스크립트 재실행)
@@ -370,11 +371,12 @@ web/public/brain.glb 뇌 모델
 | `npm run view -- data/my-brain.local.rl --open` | 다른 뇌 파일을 열고 브라우저도 연다. 없는 파일이면 오류로 끝난다 |
 | `npm run seed` | 백엔드 커리큘럼 팩을 저장소에 적재. 기억 상태는 유지한다. `npm run seed -- backend ai frontend`처럼 팩을 고를 수 있다 |
 | `npm run seed -- --reset` | 저장소를 지우고 빈 뇌로 다시 만들기 (팩 이름을 붙이면 그 팩만 적재) |
+| `npm run hooks -- print` | Claude Code 훅 설정을 출력만 한다. `install`은 이 프로젝트의 `.claude/settings.local.json`에, `install --user`는 모든 프로젝트에 넣는다. `uninstall`로 뺀다 |
 | `npm run hub` | 공유 허브 서버 실행 (http://localhost:4400/hub). 저장소는 `data/hub.local.rl`, 처음 뜰 때 예시 뇌 9개를 넣는다 |
 | `npm run hub:start` | 배포용 허브 실행 명령 (npm 머리말 없이 node로 직접 실행). `render.yaml`이 쓴다 |
 | `npm run hub:samples` | 허브 갤러리용 예시 뇌 9개를 `web/public/hub-data/`에 다시 만든다. 시계가 고정이라 결과가 같다 |
 | `npm run replay` | 저장소를 지우고 모의 학습자의 8주치 학습을 재생해 예시 뇌를 만든다. 도구 호출이 한 줄씩 출력된다 (`-- --quiet`는 요약만) |
-| `npm test` | 테스트 37개 (기억 알고리즘 14, 기록·맥락·재구성·마이그레이션 15, 허브 8) |
+| `npm test` | 테스트 47개 (기억 알고리즘 14, 기록·맥락·재구성·마이그레이션 15, 허브 8, 채점·오개념 5, 훅 5) |
 | `npm run web` | 화면 개발 서버 (http://localhost:5173) |
 | `npm run build:web` | 화면 빌드 (`web/dist`, 커밋하지 않는다) |
 | `npm run typecheck` | 서버와 화면의 타입 검사 |
@@ -842,3 +844,50 @@ Claude Code(이 세션)가 에이전트가 되어 사용자의 개인 뇌 `data/
 1. Render 대시보드에서 New > Blueprint로 이 저장소를 고른다. 요금제(월 약 $7.25)와 지역을 확인하고 적용한다.
 2. 뜬 주소를 `.mcp.json`의 `ENGRAM_HUB_URL`에 넣고 앱을 다시 시작한다.
 3. 공개 전에 정할 것: GitHub 로그인을 넣을지, 예시 뇌를 둘지.
+
+## 23. 조사 결과와 1순위 기능 (2026-12-05)
+
+### 조사에서 알게 된 것 (요약)
+
+- **핵심 아이디어는 유일하지 않다.** 가까운 MCP 서버: `tutor-mcp`(BKT+FSRS, 선수 그래프, 오개념, 고정된 채점 기준), `learn-everything`, `knowledge-graph-mcp`. README와 Devpost 설명에 차이를 적는다.
+- 우리만 가진 것: 매 복습의 선수 개념 점수 전파, 함께 떠올린 개념의 결합, `recall_context`, 3D 뇌, 여러 사람을 가로지르는 허브 질의.
+- 가장 큰 공백이던 것: 자동 수집, 세션 시작 시 맥락 주입, 채점 신뢰도, 오개념 추적. 이번에 구현했다.
+- 유입의 전제는 `npx` 한 줄 설치와 레지스트리·플러그인 등록이다. ChatGPT와 claude.ai 웹·모바일은 원격 서버만 받는다.
+- 허브 공개 전 필요한 것: 개인정보 처리방침, 약관, 만 14세 이상 명시, GitHub 로그인, Cloudflare, 백업. Stripe는 한국 사업자를 받지 않는다(Polar, GitHub Sponsors가 대안).
+- Math Academy의 점수 전파는 선수 관계가 아니라 "포함 관계"(0~1 가중치) 위에서 돈다. 우리는 선수 관계에 일률 0.5를 쓴다. 다음에 고칠 것.
+- 조사는 하위 에이전트가 웹에서 한 것이고 원문을 다시 확인하지 않았다.
+
+### 채점 기준과 저장된 질문 (`src/memory/assessment.ts`)
+
+- `record_answer`가 `points`(요점별 충족 여부, 최대 6개)를 받는다. 등급은 코드가 계산한다: 전부 충족 3, 힌트를 썼거나 절반 이상 2, 그 미만 1.
+- `rating`은 선택이다. 요점이 있으면 등급을 낮추는 데만 쓰이고, 전부 충족일 때만 4로 올릴 수 있다. 요점 없이 `rating`만 주는 옛 방식도 되며 결과에 "확인되지 않은 채점"이라고 알린다.
+- `Review`에 `gradedBy`(`rubric`/`rating`), `points`(JSON 문자열), `hints`가 추가됐다.
+- 질문은 `(Concept)-[:HAS_QUESTION]->(Question {key, text, keyPoints, asked})`로 남는다. `remember`의 개념에 `question`과 `key_points`를 주면 첫 복습용으로 저장된다.
+- `next_question`은 저장된 질문(가장 덜 물은 것), 지난번에 놓친 요점, 열린 오개념을 함께 돌려준다.
+
+### 오개념 추적
+
+- `(Concept)-[:HAS_MISCONCEPTION]->(Misconception {key, belief, correction, times, resolvedAt})`.
+- `record_answer`의 `misconception`으로 기록하고, 같은 내용이 다시 나오면 횟수가 오르며 다시 열린다. `resolved`로 닫는다.
+- 열린 오개념은 `next_question`, `find_gap`, `recall_context`(지침 포함), `brain_state`, `summarize_session`, 화면의 노드 설명에 나온다.
+- 게시 스냅숏에는 들어가지 않는다 (허브가 0으로 다시 쓴다).
+
+### 훅 (`src/hooks/`)
+
+- **세션 시작** (`SessionStart`): 뇌 상태 요약을 세션 맥락에 넣는다. 개념 수, 흐려지는 개념, 사흘 안에 복습할 수, 연속 일수, 열린 오개념, 그리고 에이전트가 할 일. Engram에는 알림 수단이 없어 에이전트의 첫 응답이 알림 역할을 한다.
+- **자동 수집** (`Stop`): 에이전트가 2,500자 넘게 썼는데 기록된 것이 없으면 종료를 한 번 막고 `remember`를 요청한다. 무엇을 기록할지는 에이전트가 정한다. 세션당 최대 3번, 에이전트가 스스로 기록하면 다시 세기 시작한다. `stop_hook_active`일 때는 묻지 않는다.
+- 끄는 법: `ENGRAM_CAPTURE=off`(수집 요청만), `ENGRAM_HOOKS=off`(전부). 기준 글자 수는 `ENGRAM_CAPTURE_AFTER`.
+- 훅 형식은 Claude Code 공식 문서에서 확인했다: `hookSpecificOutput.additionalContext`, `{"decision": "block", "reason": ...}`, 실행 형식(`command` + `args`), `last_assistant_message`. 대화 기록 파일의 형식은 문서에 없어 쓰지 않는다.
+- **서버가 저장소를 쓰기로 열고 있으면 읽기 전용으로도 열 수 없다** (Windows에서 "internal error"). 그래서 훅은 실행 중인 서버에 HTTP로 묻는다 (`GET /api/hook/state`). 서버는 뇌 파일 옆에 `<파일>.server.json`으로 포트를 남긴다. 서버가 없으면 파일을 임시 폴더에 복사해서 읽는다. 20절의 "읽기 전용 핸들로 세션 두 개 문제를 풀 수 있다"는 메모는 틀렸다.
+- 설치: `npm run hooks -- install`은 설정 파일의 `SessionStart`와 `Stop`에 항목을 더하고, 이 저장소의 스크립트를 가리키는 항목만 건드린다. 다른 설정과 훅은 그대로 둔다 (임시 폴더에서 확인).
+- `brain_state`에 `habit`(연속 일수, 오늘 답했는지, 마지막 답 이후 일수, 사흘 안에 복습할 수)과 열린 오개념이 추가됐다.
+
+### 확인한 것과 못 한 것
+
+- `npm test` 47개, `npm run smoke`(채점 기준으로 등급이 정해지는지, 오개념이 닫히는지 포함) 통과.
+- 훅 스크립트는 테스트에서 실제로 실행해 출력 형식을 확인했다. **실제 Claude Code 세션에서 훅이 걸리는지는 아직 확인하지 못했다.** 설정 파일을 바꾸는 일이라 사용자 승인 후에 설치한다.
+- 예시 뇌(`npm run replay`)는 여전히 `rating`만으로 답을 기록한다. 저장된 질문과 오개념이 없다.
+
+### 다음 후보 (조사 2순위)
+
+- 선수 관계의 가중치와 위쪽 감점, 활동 달력과 실제 유지율 화면, 복습량 예측과 시간 슬라이더, 자신감 입력.

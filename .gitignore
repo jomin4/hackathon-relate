@@ -36,3 +36,6 @@ Thumbs.db
 
 # The key that proves this machine published a brain to a hub. Never commit it.
 *.hub.json
+
+# Where a running Engram server can be reached; written next to the brain while it runs.
+*.server.json

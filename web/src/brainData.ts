@@ -14,6 +14,8 @@ export type BrainNode = {
   reps: number;
   lastReviewedAt: string | null;
   retrievability: number;
+  /** Wrong beliefs about this concept that are not corrected yet. Absent on shared snapshots. */
+  misconceptions?: number;
 };
 
 export type BrainEdge = {

@@ -74,8 +74,35 @@ check(first.mode === "introduce", `next_question introduces a concept with no pr
 const exposed = await call("log_exposure", { concept: first.concept.id, context: "smoke test" });
 check(exposed.ok && exposed.concept.state === "exposed", "log_exposure marks it exposed");
 
-const tcp = await call("record_answer", { concept: "net-tcp", rating: 3, question: "What does TCP guarantee?", answer: "Ordered, reliable delivery." });
-check(tcp.ok && tcp.stabilityDays.after > 0, `record_answer gives TCP a memory (stable ${tcp.stabilityDays.after} days)`);
+const tcp = await call("record_answer", {
+  concept: "net-tcp",
+  rating: 4, // a generous claim: the rubric below decides
+  question: "What does TCP guarantee?",
+  answer: "Ordered delivery.",
+  points: [
+    { point: "bytes arrive in order", met: true },
+    { point: "lost data is retransmitted", met: false },
+  ],
+  misconception: { belief: "TCP guarantees delivery time", correction: "It guarantees order and retransmission, not timing." },
+});
+check(tcp.ok && tcp.rating === 2 && tcp.graded.by === "rubric" && tcp.graded.missed.length === 1, "record_answer derives the grade from the rubric (half the points = 2), whatever was claimed");
+check(tcp.misconceptionRecorded?.times === 1, "record_answer keeps the wrong belief the answer showed");
+
+const again = await call("next_question", { area: "Network" });
+check(
+  again.concept.id !== "net-tcp" || again.storedQuestion?.keyPoints.length === 2,
+  "the question and its key points are kept for the next review",
+);
+const tcpFixed = await call("record_answer", {
+  concept: "net-tcp",
+  question: "What does TCP guarantee?",
+  points: [
+    { point: "bytes arrive in order", met: true },
+    { point: "lost data is retransmitted", met: true },
+  ],
+  resolved: ["TCP guarantees delivery time"],
+});
+check(tcpFixed.ok && tcpFixed.rating === 3 && tcpFixed.misconceptionsCorrected?.length === 1, `a full answer grades 3 and closes the misconception (stable ${tcpFixed.stabilityDays.after} days)`);
 
 const http = await call("record_answer", { concept: "net-http", rating: 3, also_recalled: ["net-tcp"] });
 check(http.credited.some((c: { id: string }) => c.id === "net-tcp"), "credit flows from HTTP down to TCP");
@@ -98,7 +125,7 @@ check(/^http:\/\/localhost:\d+\/\?focus=net-http$/.test(view.url) && view.opened
 
 const summary = await call("summarize_session", { summary: "Recorded embeddings and vector search; practised TCP and HTTP." });
 check(
-  summary.summarySaved && summary.answers.length === 2 && summary.explained.length === 3,
+  summary.summarySaved && summary.answers.length === 3 && summary.explained.length === 3 && summary.misconceptions.length === 1,
   "summarize_session reports the session and saves the summary",
 );
 
@@ -110,6 +137,7 @@ check(unshared.ok === false, "unpublish_brain has nothing to remove");
 
 const end = await call("brain_state");
 check(end.learned === 2 && end.connections === 1 && end.domains.length === 2, "brain_state reflects the session: two domains, two learned, one connection");
+check(end.habit.streakDays === 1 && end.habit.answeredToday === true && end.openMisconceptions.length === 0, "brain_state reports the streak and no open misconception");
 
 await client.close();
 console.log("smoke: ok");

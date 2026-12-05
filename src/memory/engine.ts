@@ -6,6 +6,17 @@ import { randomUUID } from "node:crypto";
 import type { Connection } from "@relate/relate";
 import { DEFAULT_TOPIC, ensureDomain, ensureTopic, keyOf, listDomains, slug } from "../graph/areas.js";
 import { CONSOLIDATED_DAYS, DUE_BELOW, FUSE_THRESHOLD, SOLID_DAYS, recallExpr, recallParams } from "../graph/recall.js";
+import {
+  MAX_POINTS,
+  type Point,
+  gradeFromPoints,
+  missedLastTime,
+  openMisconceptions,
+  questionsFor,
+  recordMisconception,
+  resolveMisconceptions,
+  saveQuestion,
+} from "./assessment.js";
 import { type Grade, type Memory, recallStability, retrievability, review } from "./fsrs.js";
 
 /** One connected agent session. `project` is the codebase the developer is working in, once the agent names it. */
@@ -218,19 +229,31 @@ export function logExposure(ctx: Context, input: ExposureInput, now = new Date()
 
 export type AnswerInput = {
   concept: string;
-  /** 1 forgot, 2 recalled with difficulty, 3 recalled, 4 recalled easily. */
-  rating: Grade;
+  /**
+   * 1 forgot, 2 recalled with difficulty, 3 recalled, 4 recalled easily.
+   * With `points` it is optional and can only lower the grade the points give (or lift 3 to 4).
+   */
+  rating?: Grade;
   question?: string;
   answer?: string;
+  /** The rubric: each thing a good answer contains, and whether this answer had it. */
+  points?: Point[];
+  /** How many hints the developer needed before answering. */
+  hints?: number;
+  /** A wrong belief the answer revealed. */
+  misconception?: { belief: string; correction?: string };
+  /** Misconceptions (id or text) that this answer shows are corrected. */
+  resolved?: string[];
   /** Other concepts the developer brought up correctly in the same answer. */
   alsoRecalled?: string[];
 };
 
 /**
  * The developer answered a question about a concept.
- * 1. Updates the concept's memory (FSRS).
+ * 1. Derives the grade from the checked rubric when there is one, and updates the concept's memory (FSRS).
  * 2. On success, passes partial credit down REQUIRES edges to prerequisites that were already learned.
  * 3. Strengthens the connection between concepts recalled together, and fuses it past the threshold.
+ * 4. Keeps the question with its key points, and any wrong belief the answer revealed.
  */
 export function recordAnswer(ctx: Context, input: AnswerInput, now = new Date()) {
   const { conn } = ctx;
@@ -238,18 +261,25 @@ export function recordAnswer(ctx: Context, input: AnswerInput, now = new Date())
   if (!concept) {
     return { ok: false as const, error: `Unknown concept "${input.concept}".`, suggestions: suggest(conn, input.concept) };
   }
-  if (![1, 2, 3, 4].includes(input.rating)) {
+  const points = (input.points ?? []).filter((point) => point?.point?.trim()).slice(0, MAX_POINTS);
+  const byRubric = points.length > 0;
+  if (!byRubric && ![1, 2, 3, 4].includes(input.rating as number)) {
+    return { ok: false as const, error: "Pass points (the rubric, checked) or a rating of 1, 2, 3 or 4.", suggestions: [] };
+  }
+  if (input.rating !== undefined && ![1, 2, 3, 4].includes(input.rating)) {
     return { ok: false as const, error: "rating must be 1, 2, 3 or 4.", suggestions: [] };
   }
+  const hints = Math.max(0, Math.floor(input.hints ?? 0));
+  const rating: Grade = byRubric ? gradeFromPoints(points, hints, input.rating) : (input.rating as Grade);
 
   const before: Memory | null =
     concept.stability !== null ? { stability: concept.stability, difficulty: concept.difficulty ?? 5 } : null;
   const elapsed = daysBetween(concept.lastReviewedAt, now);
   const recallBefore = before ? retrievability(elapsed, before.stability) : 0;
-  const after = review(before, input.rating, elapsed);
+  const after = review(before, rating, elapsed);
   const at = now.toISOString();
   const reviewId = randomUUID();
-  const success = input.rating >= 3;
+  const success = rating >= 3;
 
   return transaction(conn, () => {
     ensureSession(ctx, now);
@@ -261,19 +291,23 @@ export function recordAnswer(ctx: Context, input: AnswerInput, now = new Date())
            c.state = $state
        CREATE (s)-[:HAS]->(r:Review {
          id: $review, at: datetime($at), rating: $rating, question: $question, answer: $answer,
-         recallBefore: $recallBefore, stabilityBefore: $stabilityBefore, stabilityAfter: $stability
+         recallBefore: $recallBefore, stabilityBefore: $stabilityBefore, stabilityAfter: $stability,
+         gradedBy: $gradedBy, hints: $hints, points: $points
        })-[:OF]->(c)`,
       {
         session: ctx.sessionId,
         id: concept.id,
         review: reviewId,
         at,
-        rating: input.rating,
+        rating,
+        gradedBy: byRubric ? "rubric" : "rating",
+        hints,
+        points: byRubric ? JSON.stringify(points.map((point) => ({ point: point.point.trim(), met: !!point.met }))) : null,
         question: input.question ?? "",
         answer: input.answer ?? "",
         stability: after.stability,
         difficulty: after.difficulty,
-        lapse: input.rating === 1 ? 1 : 0,
+        lapse: rating === 1 ? 1 : 0,
         state: stateFor(after.stability),
         recallBefore,
         stabilityBefore: before?.stability ?? 0,
@@ -323,8 +357,8 @@ export function recordAnswer(ctx: Context, input: AnswerInput, now = new Date())
 
     // 3. Concepts recalled together grow a connection.
     const partners = new Map<string, number>();
-    if (input.rating >= 2) {
-      const rate = input.rating === 2 ? ASSOCIATE_RATE / 2 : ASSOCIATE_RATE;
+    if (rating >= 2) {
+      const rate = rating === 2 ? ASSOCIATE_RATE / 2 : ASSOCIATE_RATE;
       for (const key of input.alsoRecalled ?? []) {
         const other = findConcept(conn, key);
         if (other && other.id !== concept.id) partners.set(other.id, rate);
@@ -349,10 +383,26 @@ export function recordAnswer(ctx: Context, input: AnswerInput, now = new Date())
       return { id: String(row.id), name: String(row.name), strength: round(Number(row.strength)), fusedNow: !!row.fusedNow, fused: !!row.fused };
     });
 
+    // 4. What the answer leaves behind: the question for next time, and wrong beliefs.
+    if (byRubric && input.question?.trim()) saveQuestion(conn, concept.id, input.question, points.map((point) => point.point), at);
+    const misconception = input.misconception?.belief?.trim() ? recordMisconception(conn, concept.id, input.misconception, at) : null;
+    const corrected = input.resolved?.length ? resolveMisconceptions(conn, concept.id, input.resolved, at) : [];
+    const stillOpen = openMisconceptions(conn, [concept.id]).get(concept.id) ?? [];
+    const missed = points.filter((point) => !point.met).map((point) => point.point.trim());
+
     return {
       ok: true as const,
       concept: { id: concept.id, name: concept.name, state: stateFor(after.stability) },
-      rating: input.rating,
+      rating,
+      graded: byRubric
+        ? { by: "rubric" as const, met: points.length - missed.length, of: points.length, hints, missed }
+        : {
+            by: "rating" as const,
+            note: "Graded on your rating alone. Next time pass points: two to four things a good answer contains, each marked met or not.",
+          },
+      ...(misconception ? { misconceptionRecorded: misconception } : {}),
+      ...(corrected.length ? { misconceptionsCorrected: corrected } : {}),
+      ...(stillOpen.length ? { openMisconceptions: stillOpen.map((item) => item.belief) } : {}),
       recallBefore: round(recallBefore),
       stabilityDays: { before: before ? round(before.stability) : null, after: round(after.stability) },
       nextReviewInDays: round(after.stability, 1),
@@ -365,7 +415,12 @@ export function recordAnswer(ctx: Context, input: AnswerInput, now = new Date())
       })),
       connections: strengthened,
       fusedNow: strengthened.filter((s) => s.fusedNow).map((s) => `${concept.name} + ${s.name}`),
-      next: input.rating === 1 ? "The developer forgot this. Call find_gap to see which prerequisite is weakest." : "Call next_question for the next thing to ask.",
+      next:
+        rating === 1
+          ? "The developer forgot this. Call find_gap to see which prerequisite is weakest."
+          : missed.length
+            ? `Tell the developer what was missing: ${missed.join("; ")}. Then call next_question.`
+            : "Call next_question for the next thing to ask.",
     };
   });
 }
@@ -375,9 +430,11 @@ export function recordAnswer(ctx: Context, input: AnswerInput, now = new Date())
 // ---------------------------------------------------------------------------------------
 
 const RUBRIC =
-  "Ask one question that makes the developer recall the concept from memory. Do not reveal the answer first. " +
-  "Then grade: 1 = could not recall, 2 = recalled with real difficulty or gaps, 3 = recalled correctly, 4 = recalled instantly and fully. " +
-  "Call record_answer with the grade, and list in also_recalled any other concepts the answer correctly used.";
+  "Ask ONE question that makes the developer recall the concept from memory. Do not reveal the answer or the key points first. " +
+  "Before you read the answer, fix the rubric: two to four key points a good answer contains (use the stored ones when given). " +
+  "Then call record_answer with question, answer and points, each point marked met true or false. The server turns the points into the grade; " +
+  "you do not choose it. Pass hints if you gave any. Pass rating 4 only when every point was met instantly. " +
+  "If the answer shows a wrong belief, pass it as misconception. List in also_recalled other concepts the answer used correctly.";
 
 /**
  * Core query 1. Picks what to ask now:
@@ -443,9 +500,24 @@ export function nextQuestion(ctx: Context, input: { area?: string } = {}, now = 
   };
 
   const [first, ...rest] = rows.map(describe);
+  // What the brain already holds for asking this concept well.
+  const stored = questionsFor(ctx.conn, first.concept.id);
+  const missed = missedLastTime(ctx.conn, first.concept.id);
+  const wrongBeliefs = openMisconceptions(ctx.conn, [first.concept.id]).get(first.concept.id) ?? [];
   return {
     ok: true as const,
     ...first,
+    ...(stored.length
+      ? { storedQuestion: { text: stored[0].text, keyPoints: stored[0].keyPoints, askedTimes: stored[0].asked }, otherQuestions: stored.slice(1).map((q) => q.text) }
+      : { storedQuestion: null }),
+    ...(missed.length ? { missedLastTime: missed } : {}),
+    ...(wrongBeliefs.length
+      ? {
+          openMisconceptions: wrongBeliefs,
+          misconceptionHint:
+            "They held these wrong beliefs before. Ask so that the answer shows whether each one is gone; if it is, pass its id in resolved.",
+        }
+      : {}),
     instructions:
       first.mode === "introduce"
         ? "Explain this concept briefly, building on the prerequisites. Call log_exposure, then ask a question about it. " + RUBRIC
@@ -500,9 +572,11 @@ export function findGap(ctx: Context, input: { concept: string }, now = new Date
   const hasPrerequisites =
     Number(ctx.conn.query("MATCH (:Concept {id: $id})-[:REQUIRES]->(p) RETURN count(p) AS n", { id: concept.id }).rows[0].n) > 0;
 
+  const wrongBeliefs = openMisconceptions(ctx.conn, [concept.id]).get(concept.id) ?? [];
   return {
     ok: true as const,
     concept: { id: concept.id, name: concept.name },
+    ...(wrongBeliefs.length ? { openMisconceptions: wrongBeliefs.map((item) => ({ belief: item.belief, correction: item.correction, times: item.times })) } : {}),
     gaps: weak,
     message:
       !hasPrerequisites

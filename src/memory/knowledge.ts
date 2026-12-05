@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULT_TOPIC, ensureDomain, ensureTopic, keyOf, listDomains, pruneEmptyAreas } from "../graph/areas.js";
 import { DUE_BELOW, SOLID_DAYS, recallExpr, recallParams } from "../graph/recall.js";
+import { openMisconceptions, saveQuestion } from "./assessment.js";
 import {
   type Context,
   addPrerequisites,
@@ -50,7 +51,7 @@ export type RememberInput = {
   domain: string;
   topic?: string;
   project?: string;
-  concepts: { name: string; summary: string; requires?: string[] }[];
+  concepts: { name: string; summary: string; requires?: string[]; question?: string; key_points?: string[] }[];
   note?: string;
 };
 
@@ -125,6 +126,19 @@ export function remember(ctx: Context, input: RememberInput, now = new Date()) {
         else unresolved.push(`${concept.name} -> ${reference}`);
       }
       for (const skipped of addPrerequisites(conn, id, required)) loops.push(`${concept.name} -> ${skipped}`);
+    }
+
+    // A question with its key points, written while the explanation is fresh, is kept for the first test.
+    for (const concept of input.concepts) {
+      const keyPoints = (concept.key_points ?? []).filter((point) => point?.trim()).slice(0, 6);
+      if (concept.question?.trim() && keyPoints.length) {
+        saveQuestion(conn, batch.get(keyOf(concept.name))!, concept.question, keyPoints, now.toISOString());
+        // saveQuestion counts an asking; this one was only written down.
+        conn.query(
+          "MATCH (:Concept {id: $id})-[:HAS_QUESTION]->(q:Question {key: $key}) SET q.asked = q.asked - 1",
+          { id: batch.get(keyOf(concept.name))!, key: keyOf(concept.question).slice(0, 200) },
+        );
+      }
     }
 
     // 3. The developer met these concepts now.
@@ -279,10 +293,16 @@ export function recallContext(ctx: Context, input: { task: string; project?: str
       weakPrerequisites: (row.weak as (string | null)[]).filter((name): name is string => !!name),
       stronglyLinkedTo: (row.linked as (string | null)[]).filter((name): name is string => !!name),
       usedInProjects: (row.projects as (string | null)[]).filter((name): name is string => !!name),
+      misconceptions: [] as { belief: string; correction: string; times: number }[],
     }))
     .sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
 
+  const wrongBeliefs = openMisconceptions(conn, ids);
+  for (const concept of concepts) {
+    concept.misconceptions = (wrongBeliefs.get(concept.id) ?? []).map((item) => ({ belief: item.belief, correction: item.correction, times: item.times }));
+  }
   const names = (wanted: string) => concepts.filter((concept) => concept.level === wanted).map((concept) => concept.name);
+  const beliefs = concepts.flatMap((concept) => (wrongBeliefs.get(concept.id) ?? []).map((item) => `${concept.name}: "${item.belief}"`));
   const weak = [...new Set(concepts.flatMap((concept) => concept.weakPrerequisites))];
   const guidance = [
     names("solid").length ? `They know ${names("solid").join(", ")} well: build on these, do not re-explain.` : "",
@@ -290,6 +310,7 @@ export function recallContext(ctx: Context, input: { task: string; project?: str
     names("heard").length ? `Heard of but never recalled: ${names("heard").join(", ")}. Explain briefly.` : "",
     names("unknown").length ? `In their curriculum but never met: ${names("unknown").join(", ")}. Explain from the start.` : "",
     weak.length ? `Weak prerequisites underneath: ${weak.join(", ")}.` : "",
+    beliefs.length ? `They held wrong beliefs here; address them directly: ${beliefs.join("; ")}.` : "",
     noteRows.length ? "They left notes on this before: reuse those decisions instead of proposing new ones." : "",
   ].filter(Boolean);
 
@@ -343,6 +364,13 @@ export function summarizeSession(ctx: Context, input: { summary?: string; projec
     session,
   ).rows;
   const notes = Number(conn.query("MATCH (:Session {id: $id})-[:HAS]->(n:Note) RETURN count(n) AS n", session).rows[0].n);
+  const beliefs = conn.query(
+    `MATCH (s:Session {id: $id})
+     MATCH (c:Concept)-[:HAS_MISCONCEPTION]->(m:Misconception)
+     WHERE m.lastSeenAt >= s.startedAt
+     RETURN c.name AS concept, m.belief AS belief, m.resolvedAt IS NOT NULL AS corrected ORDER BY concept`,
+    session,
+  ).rows;
 
   const touched = [...new Set([...explained, ...answers].map((row) => String(row.id)))];
   let saved = false;
@@ -362,6 +390,7 @@ export function summarizeSession(ctx: Context, input: { summary?: string; projec
     forgotten: answers.filter((row) => Number(row.rating) === 1).map((row) => String(row.name)),
     creditedPrerequisites: credited.map((row) => String(row.name)),
     fused: fused.map((row) => `${row.a} + ${row.b}`),
+    misconceptions: beliefs.map((row) => ({ concept: String(row.concept), belief: String(row.belief), corrected: !!row.corrected })),
     notesSaved: notes + (saved ? 1 : 0),
     summarySaved: saved,
     message:

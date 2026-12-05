@@ -78,6 +78,8 @@ export function sanitize(input: unknown): { ok: true; state: BrainState } | { ok
       reps: Math.max(0, Math.floor(Number(node.reps) || 0)),
       lastReviewedAt: node.lastReviewedAt ? clip(node.lastReviewedAt, 40) : null,
       retrievability: stability === null ? 0 : unit(node.retrievability),
+      // Wrong beliefs are private: a shared brain never says how many its owner has.
+      misconceptions: 0,
     };
   });
   if (ids.size !== nodes.length) return { ok: false, error: "snapshot has duplicate concept ids." };

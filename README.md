@@ -155,31 +155,41 @@ Deploying it publicly is described in [docs/deploy-render.md](docs/deploy-render
 ```mermaid
 flowchart TB
   subgraph local["Your machine"]
-    agent["Coding agent<br/>Claude Code, Cursor, ..."]
-    hooks["Hooks<br/>SessionStart, Stop"]
-    subgraph server["Engram server: one Node process"]
-      tools["13 MCP tools"]
-      engine["Memory engine<br/>FSRS, credit, fusion"]
-      http["HTTP API and 3D view"]
+    agent["Agent"]
+    hooks["Hooks"]
+    browser["3D view"]
+    subgraph server["Engram server"]
+      tools["MCP tools"]
+      engine["Engine"]
+      http["HTTP API"]
     end
-    brain[("brain.rl<br/>Relate, one file")]
-    browser["Browser<br/>3D brain"]
+    brain[("brain.rl")]
   end
-  subgraph shared["Hub (optional)"]
+  subgraph shared["Hub"]
     hub["Hub server"]
-    hubdb[("hub.rl<br/>Relate")]
+    hubdb[("hub.rl")]
     visitors["Visitors"]
   end
-  agent -- "MCP over stdio" --> tools
+  agent -- "MCP" --> tools
   tools --> engine --> brain
   http --> brain
-  browser -- "poll /api/brain" --> http
-  hooks -- "GET /api/hook/state" --> http
-  hooks -. "digest, or a request to record" .-> agent
-  tools -- "publish_brain: snapshot only" --> hub
+  browser -- "poll" --> http
+  hooks -- "state" --> http
+  hooks -. "digest" .-> agent
+  tools -- "snapshot" --> hub
   hub --> hubdb
   visitors --> hub
 ```
+
+| Part | What it is |
+|---|---|
+| Agent | Claude Code, Cursor or any MCP client. It is the language model; Engram never calls one |
+| MCP tools | The 13 tools, over stdio |
+| Engine | FSRS updates, credit to prerequisites, fusion, rubric grading |
+| HTTP API | `/api/brain` for the view (polled every two seconds) and `/api/hook/state` for the hooks |
+| brain.rl | One Relate file: one person's brain |
+| Hooks | `SessionStart` adds a digest of the brain; `Stop` asks the agent to record when nothing was |
+| Hub | Optional. Receives snapshots from `publish_brain` and keeps them in its own Relate graph |
 
 One process owns the store because Relate allows a single writer. That process serves both the MCP
 tools and the view, so the brain on screen changes while you answer.
@@ -193,15 +203,17 @@ flowchart LR
   Session -- HAS --> Review -- OF --> Concept
   Session -- HAS --> Exposure -- OF --> Concept
   Session -- HAS --> Note -- ABOUT --> Concept
-  Review -- "CREDITED {fraction, hops}" --> Concept
-  Concept -- "REQUIRES {weight}" --> Concept
-  Concept -- "ASSOCIATED {strength, fusedAt}" --- Concept
+  Review -- CREDITED --> Concept
+  Concept -- REQUIRES --> Concept
+  Concept -- ASSOCIATED --- Concept
   Concept -- IN_TOPIC --> Topic -- IN_DOMAIN --> Domain
   Concept -- HAS_QUESTION --> Question
   Concept -- HAS_MISCONCEPTION --> Misconception
   Concept -- USED_IN --> Project
   Note -- IN_PROJECT --> Project
 ```
+
+`REQUIRES` carries a `weight`, `ASSOCIATED` a `strength` and a `fusedAt`, and `CREDITED` the `fraction` and `hops` of the credit.
 
 | Node | What it holds |
 |---|---|

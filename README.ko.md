@@ -131,31 +131,41 @@ npm run hub                 # http://localhost:4400/hub, 예시 뇌 9개로 시�
 ```mermaid
 flowchart TB
   subgraph local["내 PC"]
-    agent["코딩 에이전트<br/>Claude Code, Cursor 등"]
-    hooks["훅<br/>SessionStart, Stop"]
-    subgraph server["Engram 서버: Node 프로세스 하나"]
-      tools["MCP 도구 13개"]
-      engine["기억 엔진<br/>FSRS, 점수 전파, 결합"]
-      http["HTTP API와 3D 화면"]
+    agent["에이전트"]
+    hooks["훅"]
+    browser["3D 화면"]
+    subgraph server["Engram 서버"]
+      tools["MCP 도구"]
+      engine["기억 엔진"]
+      http["HTTP API"]
     end
-    brain[("brain.rl<br/>Relate, 파일 하나")]
-    browser["브라우저<br/>3D 뇌"]
+    brain[("brain.rl")]
   end
-  subgraph shared["허브 (선택)"]
+  subgraph shared["허브"]
     hub["허브 서버"]
-    hubdb[("hub.rl<br/>Relate")]
+    hubdb[("hub.rl")]
     visitors["방문자"]
   end
-  agent -- "MCP (stdio)" --> tools
+  agent -- "MCP" --> tools
   tools --> engine --> brain
   http --> brain
-  browser -- "/api/brain 조회" --> http
-  hooks -- "GET /api/hook/state" --> http
-  hooks -. "요약 또는 기록 요청" .-> agent
-  tools -- "publish_brain: 스냅숏만" --> hub
+  browser -- "조회" --> http
+  hooks -- "상태" --> http
+  hooks -. "요약" .-> agent
+  tools -- "스냅숏" --> hub
   hub --> hubdb
   visitors --> hub
 ```
+
+| 구성 | 설명 |
+|---|---|
+| 에이전트 | Claude Code, Cursor 등 MCP 클라이언트. 언어 모델 역할은 에이전트가 하고 Engram은 모델을 호출하지 않습니다 |
+| MCP 도구 | 도구 13개 (stdio) |
+| 기억 엔진 | FSRS 갱신, 선수 개념 점수 전파, 결합, 채점 기준 계산 |
+| HTTP API | 화면용 `/api/brain`(2초마다 조회)과 훅용 `/api/hook/state` |
+| brain.rl | Relate 파일 하나 = 한 사람의 뇌 |
+| 훅 | `SessionStart`는 뇌 상태 요약을 넣고, `Stop`은 기록이 없을 때 기록을 요청합니다 |
+| 허브 | 선택 사항. `publish_brain`이 올린 스냅숏을 자체 Relate 그래프에 보관합니다 |
 
 Relate는 쓰기를 한 프로세스만 할 수 있어서, 프로세스 하나가 저장소를 열고 MCP 도구와 화면을 함께
 제공합니다. 그래서 답을 기록하면 화면의 뇌가 바로 바뀝니다.
@@ -169,9 +179,9 @@ flowchart LR
   Session -- HAS --> Review -- OF --> Concept
   Session -- HAS --> Exposure -- OF --> Concept
   Session -- HAS --> Note -- ABOUT --> Concept
-  Review -- "CREDITED {fraction, hops}" --> Concept
-  Concept -- "REQUIRES {weight}" --> Concept
-  Concept -- "ASSOCIATED {strength, fusedAt}" --- Concept
+  Review -- CREDITED --> Concept
+  Concept -- REQUIRES --> Concept
+  Concept -- ASSOCIATED --- Concept
   Concept -- IN_TOPIC --> Topic -- IN_DOMAIN --> Domain
   Concept -- HAS_QUESTION --> Question
   Concept -- HAS_MISCONCEPTION --> Misconception

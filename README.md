@@ -153,7 +153,7 @@ Deploying it publicly is described in [docs/deploy-render.md](docs/deploy-render
 ### Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph local["Your machine"]
     agent["Coding agent<br/>Claude Code, Cursor, ..."]
     hooks["Hooks<br/>SessionStart, Stop"]

@@ -129,7 +129,7 @@ npm run hub                 # http://localhost:4400/hub, 예시 뇌 9개로 시�
 ### 구조
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph local["내 PC"]
     agent["코딩 에이전트<br/>Claude Code, Cursor 등"]
     hooks["훅<br/>SessionStart, Stop"]

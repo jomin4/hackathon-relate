@@ -39,3 +39,6 @@ Thumbs.db
 
 # Where a running Engram server can be reached; written next to the brain while it runs.
 *.server.json
+
+# Raw demo recording; the cut files in docs/media are what the README uses.
+docs/media/raw/

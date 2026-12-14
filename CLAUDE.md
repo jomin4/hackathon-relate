@@ -137,7 +137,8 @@ relate --version
 - [x] Render 배포 준비와 CI (2026-11-30): `render.yaml`, `docs/deploy-render.md`, GitHub Actions. 실제 배포는 사용자가 Render에서 한다. 22절 참고.
 - [x] 기능 조사 1순위 (2026-12-05): 채점 기준과 저장된 질문, 오개념 추적, 세션 시작 요약 훅, 자동 수집 훅. 테스트 47개. 23절 참고.
 - [ ] 훅을 실제 세션에서 확인 (설치는 사용자 승인 후), 허브 실제 배포(사용자), GitHub 로그인, 세션 두 개 처리, `npx` 설치.
-- [ ] README 작성 (영어), 새 환경에서 재현 확인
+- [x] 포트폴리오용 README(영문·국문), 데모 영상, GIF, 이미지 프롬프트 (2026-12-14). 24절 참고.
+- [ ] ChatGPT 생성 이미지 검수와 README 반영, 새 환경에서 재현 확인
 - [ ] 결합 순간 애니메이션, 시간 슬라이더
 - [ ] Relate CLI를 npm 패키지와 같은 버전으로 올리기 (CLI 1.2.0, npm 1.4.0. 설치 스크립트 재실행)
 
@@ -891,3 +892,30 @@ Claude Code(이 세션)가 에이전트가 되어 사용자의 개인 뇌 `data/
 ### 다음 후보 (조사 2순위)
 
 - 선수 관계의 가중치와 위쪽 감점, 활동 달력과 실제 유지율 화면, 복습량 예측과 시간 슬라이더, 자신감 입력.
+
+## 24. 포트폴리오용 README와 데모 자료 (2026-12-14)
+
+대회 제출은 사용자가 따로 했다. 이후 이 저장소는 포트폴리오·이력서용으로 쓴다.
+
+### 만든 것
+
+- `README.md`(영문), `README.ko.md`(국문): 문제, 화면(GIF), 빠른 시작, 구조와 그래프 모델(Mermaid), 그래프를 쓰는 이유, 기억 모델, 도구 표, 만들면서 배운 것, 한계, 출처. 1인칭 문장("I", "제가")은 사용자의 목소리로 쓴 것이라 사용자가 확인해야 한다.
+- `docs/media/`: `demo.mp4`(118초, 6.8 MB), `hero.gif`, `quiz.gif`, `fuse.gif`, `hub.gif`, 스틸 PNG 10장. 합계 약 22 MB.
+- `scripts/demo/record.mjs`: 예시 뇌를 새로 만들고, 실제 Engram 서버와 허브를 띄워 MCP 도구를 호출하면서 화면을 녹화한다. 자막과 도구 호출 목록은 녹화에만 넣는 오버레이다. 실행 전 `npm i --no-save playwright-core`가 필요하고 설치된 Chrome을 쓴다.
+- `scripts/demo/cut.mjs`: 녹화본을 ffmpeg로 mp4와 GIF로 자른다. 원본은 `docs/media/raw/`(git 제외).
+- `docs/image-prompts.md`: ChatGPT용 프롬프트 7개(커버, 개념의 일생, 읽기와 떠올리기, 점수 전파, 누구의 기억인가, 채점 기준, 허브). 사용자의 블로그 이미지 스킬(`jomin4-image-prompts`)의 공통 스타일과 색 의미를 따랐다.
+
+### 정한 것
+
+- 정확해야 하는 것(화면, 구조도, 그래프 모델)은 생성하지 않는다. 화면은 녹화, 도표는 Mermaid다. 생성 이미지는 개념 설명용이다.
+- 생성 이미지는 아직 없다. 검수를 통과한 것만 `docs/media/NN-이름.png`로 넣고 README에 건다 (자리 표는 프롬프트 문서 끝).
+- 영상에는 음성이 없다. 자막만 있다.
+- GitHub README는 저장소 안의 mp4를 바로 재생하지 못한다. 링크로 걸었다. 재생기를 넣으려면 사용자가 GitHub 편집 화면에 파일을 끌어다 놓거나 YouTube에 올려야 한다.
+
+### 다시 만들 때
+
+```
+npm i --no-save playwright-core
+node scripts/demo/record.mjs
+node scripts/demo/cut.mjs
+```
